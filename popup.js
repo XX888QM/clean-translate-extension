@@ -2,7 +2,9 @@ let activeTabId = null;
 
 function showTranslationOutcome(outcome) {
     const status = document.getElementById('status');
-    status.textContent = outcome.message;
+    const message = outcome.message || '翻译结束';
+    const source = typeof outcome.sourceSummary === 'string' ? outcome.sourceSummary : '';
+    status.textContent = source && !message.includes(source) ? `${message} · ${source}` : message;
     status.style.color = outcome.failed > 0 ? '#d93025' : '#188038';
     document.getElementById('retryBtn').hidden = !(outcome.failed > 0);
 }
@@ -338,6 +340,9 @@ const glossaryToggle = document.getElementById('glossaryToggle');
 const glossaryArrow = document.getElementById('glossaryArrow');
 const glossaryPanel = document.getElementById('glossaryPanel');
 const glossaryList = document.getElementById('glossaryList');
+const glossaryStatus = document.getElementById('glossaryStatus');
+const glossaryAddBtn = document.getElementById('glossaryAddBtn');
+let glossaryMutationPending = false;
 
 glossaryToggle.addEventListener('click', () => {
     glossaryPanel.classList.toggle('show');
@@ -356,7 +361,7 @@ function loadGlossary() {
 }
 
 function renderGlossaryList(list) {
-    glossaryList.innerHTML = '';
+    glossaryList.textContent = '';
     if (list.length === 0) {
         glossaryList.textContent = '暂无自定义术语';
         return;
@@ -371,29 +376,56 @@ function renderGlossaryList(list) {
         delBtn.textContent = '\u2715';
         delBtn.setAttribute('aria-label', `\u5220\u9664\u672f\u8bed ${item.keyword}`);
         const sig = glossarySignature(item);
-        delBtn.addEventListener('click', () => deleteGlossaryItemBySignature(sig));
+        delBtn.addEventListener('click', () => deleteGlossaryItemBySignature(sig, delBtn));
         div.appendChild(span);
         div.appendChild(delBtn);
         glossaryList.appendChild(div);
     });
 }
 
-document.getElementById('glossaryAddBtn').addEventListener('click', () => {
+function mutateGlossary(message, button, onSuccess) {
+    if (glossaryMutationPending) return;
+    if (!chrome.runtime?.id) {
+        glossaryStatus.textContent = '扩展连接已失效，请重新打开弹窗';
+        return;
+    }
+    glossaryMutationPending = true;
+    button.disabled = true;
+    glossaryAddBtn.disabled = true;
+    glossaryStatus.textContent = '正在保存术语…';
+    const finish = response => {
+        glossaryMutationPending = false;
+        button.disabled = false;
+        glossaryAddBtn.disabled = false;
+        if (chrome.runtime.lastError || !response?.success) {
+            glossaryStatus.textContent = '术语更新失败，输入与列表已保留，请重试';
+            return;
+        }
+        onSuccess?.();
+        glossaryStatus.textContent = '术语已更新，请重新翻译以绕过旧缓存';
+        loadGlossary();
+    };
+    try {
+        chrome.runtime.sendMessage(message, finish);
+    } catch (error) {
+        finish(null);
+    }
+}
+
+glossaryAddBtn.addEventListener('click', () => {
     const keyword = document.getElementById('glossaryKeyword').value.trim();
     const badWord = document.getElementById('glossaryBad').value.trim();
     const goodWord = document.getElementById('glossaryGood').value.trim();
-    if (!keyword || !badWord || !goodWord) return;
-
-    chrome.storage.sync.get(['user_glossary'], (result) => {
-        if (chrome.runtime.lastError) return;
-        const list = result.user_glossary || [];
-        list.push({ keyword, badWord, goodWord });
-        chrome.storage.sync.set({ user_glossary: list }, () => {
-            document.getElementById('glossaryKeyword').value = '';
-            document.getElementById('glossaryBad').value = '';
-            document.getElementById('glossaryGood').value = '';
-            renderGlossaryList(list);
-        });
+    if (![keyword, badWord, goodWord].every(value => value && value.length <= 200)) {
+        glossaryStatus.textContent = '三项均须填写，且每项最多 200 字';
+        return;
+    }
+    mutateGlossary({ type: 'ADD_GLOSSARY_ITEM', keyword, badWord, goodWord }, glossaryAddBtn, () => {
+        // 等待保存时用户可能继续编辑，只清空本次已保存的输入。
+        for (const [id, value] of [['glossaryKeyword', keyword], ['glossaryBad', badWord], ['glossaryGood', goodWord]]) {
+            const input = document.getElementById(id);
+            if (input.value.trim() === value) input.value = '';
+        }
     });
 });
 
@@ -402,22 +434,9 @@ function glossarySignature(item) {
     return `${item.keyword}${item.badWord}${item.goodWord}`;
 }
 
-// 按签名删除：每次都从最新存储中读 list 再过滤匹配项
-function deleteGlossaryItemBySignature(sig) {
-    chrome.storage.sync.get(['user_glossary'], (result) => {
-        if (chrome.runtime.lastError) return;
-        const list = result.user_glossary || [];
-        // 用 filter 而非 splice(index)：即使同时点了多个删除按钮，每次都基于最新 list 操作
-        const newList = list.filter(item => glossarySignature(item) !== sig);
-        if (newList.length === list.length) {
-            // 已被别的请求删过，刷新列表即可
-            renderGlossaryList(list);
-            return;
-        }
-        chrome.storage.sync.set({ user_glossary: newList }, () => {
-            renderGlossaryList(newList);
-        });
-    });
+// 后台统一排队读改写，防止与网页纠错并发时互相覆盖。
+function deleteGlossaryItemBySignature(sig, button = glossaryAddBtn) {
+    mutateGlossary({ type: 'DELETE_GLOSSARY_ITEM', signature: sig }, button);
 }
 
 // ========== 翻译引擎配置 ==========
@@ -428,6 +447,78 @@ const apiKeySaveBtn = document.getElementById('apiKeySaveBtn');
 const baiduAppIdRow = document.getElementById('baiduAppIdRow');
 const baiduAppIdInput = document.getElementById('baiduAppIdInput');
 const apiKeyHint = document.getElementById('apiKeyHint');
+const engineTestBtn = document.getElementById('engineTestBtn');
+const engineTestStatus = document.getElementById('engineTestStatus');
+let panelGeneration = 0;
+let testGeneration = 0;
+let savedEngineKeys = null;
+let savingEngineKey = false;
+
+function invalidateEngineTest() {
+  testGeneration++;
+  engineTestBtn.disabled = savingEngineKey;
+  engineTestBtn.textContent = '测试连接';
+  engineTestStatus.textContent = '';
+}
+
+function showEngineTestStatus(message, failed = false) {
+  engineTestStatus.textContent = message;
+  engineTestStatus.style.color = failed ? '#d93025' : '#5f6368';
+}
+
+// 测试只用已保存配置，不将输入框中的密钥发送给后台。
+engineTestBtn.addEventListener('click', () => {
+  if (engineTestBtn.disabled) return;
+  const engine = engineSelect.value;
+  if (!chrome.runtime?.id) {
+    showEngineTestStatus('扩展连接已失效，请重新打开弹窗', true);
+    return;
+  }
+  if (engine !== 'google_free') {
+    if (!savedEngineKeys) {
+      showEngineTestStatus('配置尚未读取，请稍后重试', true);
+      return;
+    }
+    if (apiKeyInput.value.trim() !== (savedEngineKeys[ENGINE_KEY_MAP[engine]] || '') ||
+        (engine === 'baidu' && baiduAppIdInput.value.trim() !== (savedEngineKeys.baidu_appid || ''))) {
+      showEngineTestStatus('输入有未保存修改，请先保存再测试', true);
+      return;
+    }
+    if (!apiKeyInput.value.trim() || (engine === 'baidu' && !baiduAppIdInput.value.trim())) {
+      showEngineTestStatus('请先填写并保存 API Key 和所需配置', true);
+      return;
+    }
+  }
+  const generation = ++testGeneration;
+  engineTestBtn.disabled = true;
+  engineTestBtn.textContent = '测试中…';
+  showEngineTestStatus('正在用已保存配置发送短句测试…');
+  const finish = response => {
+    if (generation !== testGeneration || engine !== engineSelect.value) return;
+    engineTestBtn.disabled = false;
+    engineTestBtn.textContent = '测试连接';
+    // 只显示固定文案和状态码，避免异常内容带回密钥或供应商响应正文。
+    if (!chrome.runtime.lastError && response?.success && response.engine === engine) {
+      showEngineTestStatus('连接成功（仅验证本次短句请求）');
+      engineTestStatus.style.color = '#188038';
+    } else {
+      const code = String(response?.message || '').match(/\b(?:400|401|403|404|408|413|429|5\d\d)\b/)?.[0];
+      showEngineTestStatus(code ? `连接失败（HTTP ${code}），请检查配置或服务状态` : '连接失败，请检查已保存配置、网络或服务状态', true);
+    }
+  };
+  try {
+    chrome.runtime.sendMessage({ type: 'TEST_ENGINE_CONNECTION', engine }, finish);
+  } catch (error) {
+    finish(null);
+  }
+});
+
+for (const input of [apiKeyInput, baiduAppIdInput]) {
+  input.addEventListener('input', () => {
+    invalidateEngineTest();
+    showEngineTestStatus('修改后请先保存再测试');
+  });
+}
 
 // 各引擎对应的提示文字
 const ENGINE_HINTS = {
@@ -455,6 +546,13 @@ const ENGINE_KEY_MAP = {
 
 // 更新 API Key 面板显示状态
 function updateApiKeyPanel(engine) {
+  const generation = ++panelGeneration;
+  invalidateEngineTest();
+  savedEngineKeys = null;
+  apiKeyInput.value = '';
+  baiduAppIdInput.value = '';
+  apiKeyInput.disabled = true;
+  baiduAppIdInput.disabled = true;
   if (engine === 'google_free') {
     apiKeyPanel.style.display = 'none';
     return;
@@ -466,8 +564,15 @@ function updateApiKeyPanel(engine) {
   apiKeyHint.textContent = ENGINE_HINTS[engine] || '';
   // 从 storage 加载已保存的 key
   chrome.storage.local.get(['api_keys'], (result) => {
-    if (chrome.runtime.lastError) return;
+    if (generation !== panelGeneration || engine !== engineSelect.value) return;
+    apiKeyInput.disabled = false;
+    baiduAppIdInput.disabled = false;
+    if (chrome.runtime.lastError) {
+      showEngineTestStatus('配置读取失败，请重新打开弹窗', true);
+      return;
+    }
     const keys = result.api_keys || {};
+    savedEngineKeys = keys;
     const keyName = ENGINE_KEY_MAP[engine];
     apiKeyInput.value = keys[keyName] || '';
     if (engine === 'baidu') {
@@ -504,20 +609,39 @@ engineSelect.addEventListener('change', () => {
 // 保存 API Key
 apiKeySaveBtn.addEventListener('click', () => {
   const engine = engineSelect.value;
-  if (engine === 'google_free') return;
+  if (engine === 'google_free' || savingEngineKey || !chrome.runtime?.id) return;
+  if (!savedEngineKeys) {
+    showEngineTestStatus('配置尚未读取，请稍后重试', true);
+    return;
+  }
 
   const keyName = ENGINE_KEY_MAP[engine];
   const keyValue = apiKeyInput.value.trim();
+  const appIdValue = baiduAppIdInput.value.trim();
+  const generation = panelGeneration;
+  savingEngineKey = true;
+  invalidateEngineTest();
+  apiKeySaveBtn.disabled = true;
 
   chrome.storage.local.get(['api_keys'], (result) => {
-    if (chrome.runtime.lastError) return;
-    const keys = result.api_keys || {};
+    if (chrome.runtime.lastError) {
+      savingEngineKey = false;
+      apiKeySaveBtn.disabled = false;
+      invalidateEngineTest();
+      showEngineTestStatus('配置读取失败，未保存，请重试', true);
+      return;
+    }
+    const keys = { ...(result.api_keys || {}) };
     keys[keyName] = keyValue;
     // 百度翻译同时保存 APP ID
     if (engine === 'baidu') {
-      keys.baidu_appid = baiduAppIdInput.value.trim();
+      keys.baidu_appid = appIdValue;
     }
     chrome.storage.local.set({ api_keys: keys }, () => {
+      savingEngineKey = false;
+      apiKeySaveBtn.disabled = false;
+      invalidateEngineTest();
+      if (generation !== panelGeneration || engine !== engineSelect.value) return;
       if (chrome.runtime.lastError) {
         apiKeySaveBtn.textContent = '失败';
         setTimeout(() => { apiKeySaveBtn.textContent = '保存'; }, 2000);
@@ -526,7 +650,9 @@ apiKeySaveBtn.addEventListener('click', () => {
       apiKeySaveBtn.textContent = '已保存';
       setTimeout(() => { apiKeySaveBtn.textContent = '保存'; }, 2000);
       // 保存后刷新面板，清除"未配置"红字提示
-      updateApiKeyPanel(engine);
+      savedEngineKeys = keys;
+      apiKeyHint.textContent = keyValue && (engine !== 'baidu' || appIdValue) ? ENGINE_HINTS[engine] : '⚠ 未配置 API Key，翻译将临时使用免费 Google 翻译';
+      apiKeyHint.style.color = keyValue && (engine !== 'baidu' || appIdValue) ? '' : '#d93025';
     });
   });
 });

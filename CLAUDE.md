@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-YX 纯净网页翻译（v1.5.5）— Chrome Manifest V3 扩展，把网页内容翻译为目标语言。**核心思想**：用 `TreeWalker` 遍历 DOM 文本节点逐节点替换 `nodeValue`，而非替换 `innerHTML`，避免破坏 React/Vue/SPA 框架的组件状态与事件绑定。
+YX 纯净网页翻译（v1.5.6）— Chrome Manifest V3 扩展，把网页内容翻译为目标语言。**核心思想**：用 `TreeWalker` 遍历 DOM 文本节点逐节点替换 `nodeValue`，而非替换 `innerHTML`，避免破坏 React/Vue/SPA 框架的组件状态与事件绑定。
 
 ## 开发命令
 
@@ -49,6 +49,10 @@ background.js (Service Worker：9 引擎路由 + IDB 持久缓存 + 术语校对
 | `TRANSLATE_SELECTION` | background → content | 右键菜单划词翻译 |
 | `TRANSLATE_TEXT_BATCH` | content → background | 携带固定 `targetLang` / `engine`；返回实际结果、可缓存结果及回退标记 |
 | `TRANSLATE_COMPARE` | content → background | 划词翻译多引擎对比（当前引擎 + Google Free） |
+| `GET_REFINEMENT_ENGINES` / `REFINE_TEXT` | content → background | 仅 content sender；只返回 AI 引擎名称/配置状态，不返回密钥；精译遵循原有文本/时间窗限额，15秒超时，无回退、不读写缓存 |
+| `SAVE_GLOSSARY_CORRECTION` | content → background | 仅 content sender；三字段各1至200字，串行去重保存至 sync；网页必须可信点击并明示同步，最多1000条 |
+| `ADD_GLOSSARY_ITEM` / `DELETE_GLOSSARY_ITEM` | popup → background | 仅扩展页；所有术语增删和网页纠错共用后台队列，删除使用稳定签名（最长602字），存储读取失败或数据损坏不得覆盖 |
+| `TEST_ENGINE_CONNECTION` | popup → background | 仅扩展页；使用已保存密钥和固定 Hello，直接供应商、15秒超时、无回退/缓存，错误只返回净化文案与规范 HTTP statusCode |
 | `TRANSLATION_DONE` | content → background/popup | 返回完成/失败数量，成功徽章 ✓、有失败 ! |
 | `GET_TRANSLATION_STATUS` | popup → content | 弹窗重开后读取运行状态及上次结果 |
 | `GET_SITE_STATUS` | popup → content | 查询当前页是否敏感站（popup 显示"敏感站点 · 不自动翻译"并禁用「自动」按钮） |
@@ -70,6 +74,7 @@ background.js (Service Worker：9 引擎路由 + IDB 持久缓存 + 术语校对
 - **9 个翻译引擎**：`google_free` / `google_cloud` / `deepl` / `baidu` / `openai` / `claude` / `deepseek` / `minimax` / `glm`
 - **路由**：`translateByEngine(texts, targetLang, engine, apiKeys, signal)` 按 `engine` 分发
 - **LLM 批量协议**：编号列表格式 `[1] text\n[2] text`，回包用 `/^\[(\d+)\]\s*(.+)$/` 匹配。未匹配的条目不进入成功结果，页面保留原文并提示失败
+- **实际来源**：批量结果附 `sources[原文] = 实际引擎id`（含 `mymemory`），只有实际来源等于所选引擎的条目可缓存；划词结果附 `sourceEngine` / `sourceName`。连接测试和精译使用 `translateDirectByEngine()`，不得静默回退。
 - **回退链**：任何非 `google_free` 引擎失败（非 abort）→ `translateBulk`（Google Free，行数不匹配/限流时 → `translateBulkFallback`（逐条 `translateSingle`）→ MyMemory `translateFallback`）→ 标记失败、页面保留原文（不缓存失败项）
 - **DeepL 自动区分 Free/Pro**：密钥以 `:fx` 结尾走 `api-free.deepl.com`
 - **百度签名**：自带纯 JS `md5()`（SW 不支持同步 `crypto.subtle`）。`md5` 函数内嵌于 `background.js` 第 ~600 行起，处理 UTF-8 字节
@@ -114,6 +119,8 @@ background.js (Service Worker：9 引擎路由 + IDB 持久缓存 + 术语校对
 - **划词翻译多引擎对比**：发 `TRANSLATE_COMPARE` 消息，气泡显示当前引擎和 Google Free 结果；成功结果可复制，支持关闭/Esc、内部滚动与视口边界定位，过期请求不能覆盖新选择。
 - **长段落**：`splitTranslationText()` 优先按句子切至 1500 字符以内，凑齐译文再完整回写；超 250000 字符单节点明确提示失败，已有消息/时间窗限额不变。
 - **双语即时切换**：`translatedTextMap` 单独保存译文，`storage.onChanged` 只重绘已有结果；语言/引擎变化立即还原并作废旧请求，不自动发送新翻译。
+- **单段精译**：翻译后悬停原文浮层的「精译本段」入口，最近段落内按原文本节点生成预览，原文总量最多20000字；确认后才回写，关闭/Esc/还原/设置变化/节点修改作废旧结果。复用划词气泡，不改变全局引擎，不写翻译缓存。
+- **划词纠错**：成功卡可编辑三项术语；仅可信按钮点击可提交，form submit 只阻止默认行为（`requestSubmit()` 的 submit 也可能可信，不能拿它授权同步写入）。明示 Google 同步，保存后手动「重新翻译」绕过旧缓存。
 - **三种翻译模式 + 网站偏好**：模式 `auto_all` / `whitelist` / `manual`；偏好 `site_preferences[domain]: 'auto' | 'never'`，**优先级高于模式**
 
 ## popup.js（扩展页 UI）
@@ -121,6 +128,7 @@ background.js (Service Worker：9 引擎路由 + IDB 持久缓存 + 术语校对
 - **翻译/还原**：手动翻译只作用于当前页；单站自动翻译必须由用户点“自动”按钮开启
 - **自定义术语删除**：用 `glossarySignature(item)` = `${keyword}${badWord}${goodWord}` 作为稳定签名，`deleteGlossaryItemBySignature(sig)` 按签名 filter 删除，**不要回到 `splice(index, 1)`**（连点删错条目）
 - **API Key 管理**：根据引擎动态显示输入面板。新增引擎需同时改 `ENGINE_HINTS` 和 `ENGINE_KEY_MAP`
+- **连接测试**：仅测试已保存配置；输入修改、保存或切换引擎作废旧响应，未保存修改不发送测试。完成状态读取 `sourceSummary` 人类可读来源摘要。
 
 ## Chrome Storage 键
 

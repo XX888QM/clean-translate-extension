@@ -677,6 +677,7 @@
   </div>
 
   <div class="status" id="status">准备就绪</div>
+  <div class="mode-hint">翻译后悬停译文，可精译本段</div>
   <div class="cache-btn-group">
     <button id="retryBtn" class="cache-action-btn" hidden>重试未完成内容</button>
     <button id="retranslateBtn" class="cache-action-btn" title="忽略已有缓存，重新请求翻译">重新翻译</button>
@@ -726,15 +727,19 @@
     <div id="apiKeyPanel" class="api-key-panel" style="display:none;">
       <div class="api-key-row" id="apiKeyRow">
         <span class="api-key-label">API Key</span>
-        <input type="password" id="apiKeyInput" class="api-key-input" placeholder="输入API Key">
+        <input type="password" id="apiKeyInput" class="api-key-input" placeholder="输入API Key" aria-label="API Key">
         <button id="apiKeySaveBtn" class="api-key-save-btn">保存</button>
       </div>
       <!-- 百度翻译额外需要 APP ID -->
       <div class="api-key-row" id="baiduAppIdRow" style="display:none;">
         <span class="api-key-label">APP ID</span>
-        <input type="text" id="baiduAppIdInput" class="api-key-input" placeholder="百度翻译APP ID">
+        <input type="text" id="baiduAppIdInput" class="api-key-input" placeholder="百度翻译APP ID" aria-label="百度翻译 APP ID">
       </div>
       <div class="api-key-hint" id="apiKeyHint"></div>
+    </div>
+    <div class="api-key-row">
+      <button id="engineTestBtn" class="api-key-save-btn" type="button" aria-describedby="engineTestStatus">测试连接</button>
+      <span id="engineTestStatus" class="api-key-hint" role="status" aria-live="polite"></span>
     </div>
   </div>
 
@@ -806,7 +811,7 @@
       <span class="arrow" id="glossaryArrow">&#9654;</span>
     </div>
     <div class="glossary-panel" id="glossaryPanel">
-      <div class="glossary-hint">当原文含「触发词」且译文出现「错误译文」时，自动替换为「正确译文」<br>例: agent / 代理 → 智能体</div>
+      <div class="glossary-hint">当原文含「触发词」且译文出现「错误译文」时，自动替换为「正确译文」<br>例: agent / 代理 → 智能体<br>仅对中文译文生效，包含 AI 引擎。术语会同步至 Google 账号；修改后请点「重新翻译」绕过旧缓存。</div>
       <div class="glossary-input-group">
         <div class="glossary-input-row">
           <span class="glossary-input-label">触发词</span>
@@ -821,6 +826,7 @@
           <input type="text" id="glossaryGood" placeholder="如 智能体">
         </div>
         <button class="glossary-add-btn" id="glossaryAddBtn">添加</button>
+        <div class="glossary-hint" id="glossaryStatus" role="status" aria-live="polite"></div>
       </div>
       <div class="glossary-list" id="glossaryList"></div>
     </div>

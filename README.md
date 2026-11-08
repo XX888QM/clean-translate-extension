@@ -29,13 +29,19 @@
 - 🪟 **Selection Comparison / 划词多引擎对比**
   右键选中文本可同时获得当前引擎和 Google Free 的翻译，对比择优。
 
+- **单段精译与术语纠错（v1.5.6）**
+  翻译后悬停译文，点「精译本段」，使用已配置的 AI 引擎生成预览，确认后才按原文本节点替换；取消或失败保留当前内容。划词结果可「纠错并记住术语」，明确确认后保存至 Chrome 同步存储；中文译文的 AI 引擎同样应用术语。修改术语后点「重新翻译」绕过旧缓存。
+
+- **引擎连接测试与实际来源（v1.5.6）**
+  弹窗「测试连接」只使用已保存配置发送固定短句，不走备用服务、不写翻译缓存。翻译完成及划词结果显示实际来源，区分本地缓存、所选引擎、Google 免费与 MyMemory。
+
 - 🔒 **Privacy-First / 隐私优先**
   无自建服务器；API 密钥仅存 `chrome.storage.local`，不上云；`<input>` / `<textarea>` / contenteditable 元素绝不进入翻译请求。
 
 ## 🛠 Installation (安装指南)
 
-### From Chrome Web Store (Coming Soon)
-Visit the Chrome Web Store link (link to be added) and click "Add to Chrome".
+### From Chrome Web Store
+Visit [YX 纯净网页翻译 on Chrome Web Store](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) and click "Add to Chrome". The store provides the latest approved version.
 
 ### Manual Installation (开发版安装)
 1. Clone this repository:
@@ -94,6 +100,13 @@ node tests/run-tests.js
 更多开发细节（架构、消息协议、安全机制）见 [CLAUDE.md](CLAUDE.md)。
 
 ## 📝 Changelog
+
+### v1.5.6
+- 单段精译：悬停译文选择 AI 引擎，先预览，确认后按原文本节点替换；取消、失败及过期请求保留当前内容
+- 划词纠错可保存为术语，明确同步告知；所有术语增删共用后台队列，避免并发覆盖，AI 中文译文同样应用校对
+- 弹窗新增已保存配置的连接测试，无备用服务和缓存；拦截未保存修改，净化错误提示
+- 页面与划词显示实际翻译来源，区分本地缓存、所选引擎、Google 免费和 MyMemory
+- 修复正确术语重复扩写，兼容缩短替换；回归测试151项，另通过12项真实浏览器交互检查（付费服务使用受控网络边界）
 
 ### v1.5.5
 - 翻译结果区分完成、部分完成和失败；支持重试未完成内容、忽略缓存重新翻译

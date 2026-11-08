@@ -94,6 +94,7 @@ function hideProgressBar() {
 // ===== 功能3: 鼠标悬停显示原文 =====
 let hoverTooltip = null;
 let hoverTimer = null;
+let hoverHideTimer = null;
 
 // 注入悬停提示样式
 function injectHoverTooltipStyles() {
@@ -102,14 +103,16 @@ function injectHoverTooltipStyles() {
     style.id = 'yx-hover-tooltip-style';
     style.textContent = `
       #yx-hover-tooltip {
-        position: absolute;
+        position: fixed;
         z-index: 2147483647;
         background: #f8f9fa;
         border: 1px solid #dadce0;
         border-radius: 6px;
         box-shadow: 0 2px 8px rgba(0,0,0,0.12);
         padding: 6px 10px;
-        max-width: 280px;
+        max-width: min(280px, calc(100vw - 24px));
+        max-height: calc(100vh - 24px);
+        overflow-y: auto;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 12px;
         line-height: 1.4;
@@ -120,7 +123,11 @@ function injectHoverTooltipStyles() {
         pointer-events: none;
         word-break: break-word;
       }
+      #yx-hover-tooltip[hidden] { display: none; }
+      #yx-hover-tooltip button { font: inherit; color: #1a73e8; background: transparent; border: 1px solid #dadce0; border-radius: 5px; padding: 3px 8px; margin-top: 6px; cursor: pointer; }
+      #yx-hover-tooltip button:focus-visible { outline: 2px solid #1a73e8; }
       #yx-hover-tooltip.show {
+        pointer-events: auto;
         opacity: 1;
         transform: translateY(0);
       }
@@ -136,100 +143,82 @@ function injectHoverTooltipStyles() {
 }
 
 // 显示原文提示浮层
-function showOriginalTooltip(text, x, y) {
+function showOriginalTooltip(text, x, y, node) {
     injectHoverTooltipStyles();
-
     if (!hoverTooltip) {
         hoverTooltip = document.createElement('div');
         hoverTooltip.id = 'yx-hover-tooltip';
         hoverTooltip.dataset.yxUi = '';
+        hoverTooltip.setAttribute('role', 'region');
+        hoverTooltip.setAttribute('aria-label', '原文与段落精译');
+        hoverTooltip.addEventListener('mouseenter', () => clearTimeout(hoverHideTimer));
+        hoverTooltip.addEventListener('focusin', () => clearTimeout(hoverHideTimer));
+        hoverTooltip.addEventListener('mouseleave', () => {
+            if (!hoverTooltip.contains(document.activeElement)) hideOriginalTooltip();
+        });
         document.body.appendChild(hoverTooltip);
     }
-
-    hoverTooltip.textContent = text;
-
-    // 计算位置，避免超出视口
-    const tooltipWidth = 280;
-    const viewportWidth = window.innerWidth;
-    let posX = x;
-    if (posX + tooltipWidth > viewportWidth - 10) {
-        posX = viewportWidth - tooltipWidth - 10;
+    hoverTooltip.hidden = false;
+    hoverTooltip.textContent = '';
+    const original = document.createElement('div');
+    original.textContent = text;
+    hoverTooltip.appendChild(original);
+    if (node) {
+        const refine = document.createElement('button');
+        refine.type = 'button';
+        refine.textContent = '精译本段';
+        refine.addEventListener('click', e => {
+            if (e.isTrusted) showRefinementPopup(node, x, y);
+        });
+        hoverTooltip.appendChild(refine);
     }
-    if (posX < 10) posX = 10;
-
-    // 向上偏移，显示在鼠标上方
-    let posY = y - 30;
-    if (posY < 10) posY = y + 20; // 上方空间不足则显示在下方
-
-    hoverTooltip.style.left = posX + 'px';
-    hoverTooltip.style.top = posY + 'px';
-
+    const rect = hoverTooltip.getBoundingClientRect();
+    hoverTooltip.style.left = Math.max(12, Math.min(x, window.innerWidth - rect.width - 12)) + 'px';
+    hoverTooltip.style.top = Math.max(12, Math.min(y + 10, window.innerHeight - rect.height - 12)) + 'px';
     requestAnimationFrame(() => {
-        hoverTooltip.classList.add('show');
+        if (!hoverTooltip.hidden) hoverTooltip.classList.add('show');
     });
 }
 
-// 隐藏原文提示浮层
 function hideOriginalTooltip() {
-    if (hoverTimer) {
-        clearTimeout(hoverTimer);
-        hoverTimer = null;
-    }
+    clearTimeout(hoverHideTimer);
+    if (hoverTimer) clearTimeout(hoverTimer);
+    hoverTimer = null;
     if (hoverTooltip) {
         hoverTooltip.classList.remove('show');
+        hoverTooltip.hidden = true;
     }
 }
 
-// 初始化鼠标悬停显示原文功能（事件委托）
 function initHoverOriginal() {
-    document.body.addEventListener('mouseenter', (e) => {
-        // 只在已翻译状态下启用
+    document.body.addEventListener('mouseenter', e => {
         if (!isTranslated) return;
-
         const target = e.target;
-        if (!target || target.nodeType !== Node.ELEMENT_NODE) return;
-
-        // 忽略自身组件
-        if (target.id && target.id.startsWith('yx-')) return;
-
-        // 查找该元素下是否有被翻译的文本节点
+        if (!target || target.nodeType !== Node.ELEMENT_NODE || target.closest?.('[data-yx-ui]')) return;
         const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
-        let textNode = walker.nextNode();
-        let originalText = null;
-
-        while (textNode) {
-            if (originalTextMap.has(textNode)) {
-                const orig = originalTextMap.get(textNode);
-                const current = textNode.nodeValue.trim();
-                // 只有当前值和原文不同时才显示（说明已翻译）
-                if (orig.trim() !== current) {
-                    originalText = orig.trim();
-                    break;
-                }
-            }
-            textNode = walker.nextNode();
+        let node;
+        while ((node = walker.nextNode())) {
+            if (translatedTextMap.has(node) && originalTextMap.get(node)?.trim() !== node.nodeValue.trim()) break;
         }
-
-        if (!originalText) return;
-
-        // 延迟 1 秒后显示
-        if (hoverTimer) clearTimeout(hoverTimer);
-        const mouseX = e.clientX + window.scrollX;
-        const mouseY = e.clientY + window.scrollY;
+        if (!node) return;
+        clearTimeout(hoverTimer);
+        clearTimeout(hoverHideTimer);
+        const sourceNode = node;
         hoverTimer = setTimeout(() => {
-            showOriginalTooltip(originalText, mouseX, mouseY);
+            if (sourceNode.isConnected && isTranslated) showOriginalTooltip(originalTextMap.get(sourceNode).trim(), e.clientX, e.clientY, sourceNode);
         }, 1000);
-    }, true); // 捕获阶段，实现事件委托
-
-    document.body.addEventListener('mouseleave', (e) => {
-        const target = e.target;
-        if (!target || target.nodeType !== Node.ELEMENT_NODE) return;
-        hideOriginalTooltip();
     }, true);
-
-    // 滚动时隐藏提示
-    document.addEventListener('scroll', () => {
-        hideOriginalTooltip();
+    document.body.addEventListener('mouseleave', e => {
+        if (e.target?.closest?.('[data-yx-ui]') || hoverTooltip?.contains(e.relatedTarget)) return;
+        if (e.target?.contains?.(e.relatedTarget)) return;
+        if (hoverTimer) clearTimeout(hoverTimer);
+        clearTimeout(hoverHideTimer);
+        hoverHideTimer = setTimeout(() => {
+            if (!hoverTooltip?.contains(document.activeElement)) hideOriginalTooltip();
+        }, 300);
+    }, true);
+    document.addEventListener('scroll', e => {
+        if (!hoverTooltip?.contains(e.target) && !selectionPopup?.contains(e.target)) hideOriginalTooltip();
     }, true);
 }
 
@@ -349,7 +338,9 @@ function injectSelectionPopupStyles() {
         font-size: 12px;
         cursor: pointer;
       }
-      #yx-selection-popup button:focus-visible { outline: 2px solid #1a73e8; }
+      #yx-selection-popup button:focus-visible, #yx-selection-popup input:focus-visible, #yx-selection-popup select:focus-visible { outline: 2px solid #1a73e8; }
+      #yx-selection-popup input, #yx-selection-popup select { display: block; width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: transparent; border: 1px solid #dadce0; border-radius: 5px; padding: 5px; margin: 4px 0 8px; }
+      #yx-selection-popup .yx-popup-result { white-space: pre-wrap; }
       #yx-selection-popup .yx-popup-engine-label {
         font-size: 11px;
         color: #1a73e8;
@@ -389,6 +380,7 @@ let selectionPopup = null;
 let selectionPopupTimeout = null;
 let selectionRequestId = 0;
 let selectionAnchor = { x: 12, y: 12 };
+let refinementSession = null;
 
 function positionSelectionPopup() {
     if (!selectionPopup) return;
@@ -399,7 +391,8 @@ function positionSelectionPopup() {
     selectionPopup.style.top = top + 'px';
 }
 
-function showSelectionPopup(text, x, y) {
+function prepareSelectionPopup(x, y, label) {
+    hideSelectionPopup();
     injectSelectionPopupStyles();
 
     if (!selectionPopup) {
@@ -411,27 +404,34 @@ function showSelectionPopup(text, x, y) {
         document.body.appendChild(selectionPopup);
     }
 
-    // 显示加载状态（DOM API 避免 XSS）
+    selectionPopup.setAttribute('aria-label', label);
     selectionPopup.hidden = false;
     selectionPopup.textContent = '';
+    selectionAnchor = { x: x - window.scrollX, y: y - window.scrollY };
+    requestAnimationFrame(() => {
+        if (!selectionPopup.hidden) selectionPopup.classList.add('show');
+    });
+}
+
+function showSelectionPopup(text, x, y) {
+    prepareSelectionPopup(x, y, '划词翻译结果');
+    // 显示加载状态（DOM API 避免 XSS）
     const loadingDiv = document.createElement('div');
     loadingDiv.className = 'yx-popup-loading';
     loadingDiv.textContent = '翻译中...';
     selectionPopup.appendChild(loadingDiv);
 
-    selectionAnchor = { x: x - window.scrollX, y: y - window.scrollY };
     positionSelectionPopup();
-
-    requestAnimationFrame(() => {
-        selectionPopup.classList.add('show');
-    });
 
     // 调用翻译
     translateSelectedText(text, ++selectionRequestId);
+    appendPopupClose(selectionPopup);
 }
 
 function hideSelectionPopup() {
     selectionRequestId++;
+    refinementSession?.observer?.disconnect();
+    refinementSession = null;
     if (selectionPopup) {
         selectionPopup.classList.remove('show');
         selectionPopup.hidden = true;
@@ -439,12 +439,12 @@ function hideSelectionPopup() {
 }
 
 // 渲染单个引擎翻译结果
-function appendEngineResult(container, engineName, translatedText, error) {
+function appendEngineResult(container, engineName, translatedText, error, originalText, sourceName) {
     const wrapper = document.createElement('div');
     wrapper.className = 'yx-popup-result';
     const label = document.createElement('div');
     label.className = 'yx-popup-engine-label';
-    label.textContent = engineName;
+    label.textContent = sourceName ? '实际来源：' + sourceName + (sourceName !== engineName ? '（所选：' + engineName + '）' : '') : engineName;
     wrapper.appendChild(label);
     const content = document.createElement('div');
     if (error) {
@@ -469,6 +469,7 @@ function appendEngineResult(container, engineName, translatedText, error) {
             positionSelectionPopup();
         });
         wrapper.appendChild(copy);
+        if (originalText) appendCorrectionEditor(wrapper, originalText, translatedText);
     }
     container.appendChild(wrapper);
 }
@@ -490,14 +491,14 @@ async function translateSelectedText(text, requestId) {
             const { primary, secondary } = response.results;
 
             // 主引擎结果
-            appendEngineResult(selectionPopup, primary.engine, primary.text, primary.error);
+            appendEngineResult(selectionPopup, primary.engine, primary.text, primary.error, text, primary.sourceName);
 
             // 对比引擎结果（当前引擎非 google_free 时存在）
             if (secondary) {
                 const divider = document.createElement('div');
                 divider.className = 'yx-popup-divider';
                 selectionPopup.appendChild(divider);
-                appendEngineResult(selectionPopup, secondary.engine, secondary.text, secondary.error);
+                appendEngineResult(selectionPopup, secondary.engine, secondary.text, secondary.error, text, secondary.sourceName);
             }
 
             // 原文
@@ -507,11 +508,7 @@ async function translateSelectedText(text, requestId) {
                 origDiv.textContent = text;
                 selectionPopup.appendChild(origDiv);
             }
-            const close = document.createElement('button');
-            close.type = 'button';
-            close.textContent = '关闭';
-            close.addEventListener('click', hideSelectionPopup);
-            selectionPopup.appendChild(close);
+            appendPopupClose(selectionPopup);
             positionSelectionPopup();
         }
     } catch (e) {
@@ -522,9 +519,271 @@ async function translateSelectedText(text, requestId) {
             errDiv.style.color = '#d93025';
             errDiv.textContent = '翻译失败';
             selectionPopup.appendChild(errDiv);
+            appendPopupClose(selectionPopup);
             positionSelectionPopup();
         }
     }
+}
+
+function appendPopupClose(container, label = '关闭') {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = label;
+    close.addEventListener('click', hideSelectionPopup);
+    container.appendChild(close);
+    return close;
+}
+
+function appendCorrectionEditor(container, original, translated) {
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.textContent = '纠错并记住术语';
+    container.appendChild(edit);
+    edit.addEventListener('click', e => {
+        if (!e.isTrusted) return;
+        if (container.querySelector?.('form')) return;
+        const requestId = selectionRequestId;
+        const form = document.createElement('form');
+        const inputs = ['原文关键词', '需替换的旧译词', '正确译词'].map((labelText, i) => {
+            const label = document.createElement('label');
+            label.textContent = labelText;
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.required = true;
+            input.maxLength = 200;
+            input.value = i === 0 ? original.slice(0, 200) : i === 1 ? translated.slice(0, 200) : '';
+            label.appendChild(input);
+            form.appendChild(label);
+            return input;
+        });
+        const notice = document.createElement('div');
+        notice.className = 'yx-popup-original';
+        notice.textContent = '仅用于中文译文的全局术语校对；保存到 Chrome 同步存储，会同步到 Google 账号。';
+        form.appendChild(notice);
+        const status = document.createElement('div');
+        status.setAttribute('role', 'status');
+        form.appendChild(status);
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.textContent = '确认保存并同步';
+        form.appendChild(save);
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = '取消';
+        cancel.addEventListener('click', () => { form.remove(); edit.hidden = false; positionSelectionPopup(); });
+        form.appendChild(cancel);
+        form.addEventListener('submit', e => e.preventDefault());
+        save.addEventListener('click', async e => {
+            if (!e.isTrusted) return;
+            if (save.disabled || requestId !== selectionRequestId) return;
+            const [keyword, badWord, goodWord] = inputs.map(input => input.value.trim());
+            if ([keyword, badWord, goodWord].some(value => !value || value.length > 200)) {
+                status.textContent = '请填写三项，每项最多200字';
+                return;
+            }
+            save.disabled = true;
+            cancel.disabled = true;
+            status.textContent = '保存中…';
+            try {
+                const result = await sendMessageWithRetry({ type: 'SAVE_GLOSSARY_CORRECTION', keyword, badWord, goodWord });
+                if (requestId !== selectionRequestId || !form.isConnected) return;
+                if (!result?.success) throw new Error('save failed');
+                status.textContent = '已保存。请在扩展弹窗点击「重新翻译」，让新术语生效（绕过旧缓存）。';
+                save.hidden = true;
+                cancel.textContent = '收起';
+            } catch (error) {
+                if (requestId !== selectionRequestId) return;
+                status.textContent = '保存失败，请稍后重试；术语未确认保存';
+            } finally {
+                save.disabled = false;
+                cancel.disabled = false;
+                positionSelectionPopup();
+            }
+        });
+        edit.hidden = true;
+        container.appendChild(form);
+        inputs[0].focus();
+        positionSelectionPopup();
+    });
+}
+
+function collectRefinementNodes(anchor) {
+    const paragraph = anchor.parentNode?.closest?.('p,li,blockquote,h1,h2,h3,h4,h5,h6');
+    const candidates = [];
+    if (paragraph) {
+        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) candidates.push(node);
+    } else candidates.push(anchor);
+    let chars = 0;
+    const nodes = [];
+    for (const node of candidates) {
+        const parent = node.parentNode;
+        const source = originalTextMap.get(node) ?? node.nodeValue;
+        if (!parent || parent.closest?.('[data-yx-ui]') ||
+            !isTextTranslatable(source, parent.tagName, parent.className, parent.isContentEditable)) continue;
+        chars += source.length;
+        if (chars > MAX_TRANSLATION_BATCH_CHARS) throw new Error('本段原文超过20000字，请选择较短段落');
+        nodes.push({ node, parent, source, current: node.nodeValue, parts: splitTranslationText(source) });
+    }
+    if (!nodes.length) throw new Error('没有可精译的原文');
+    return nodes;
+}
+
+function buildRefinementPreview(nodes, results) {
+    return nodes.map(({ parts }) => parts.map(part => {
+        const text = part.trim();
+        if (!text) return part;
+        if (!Object.hasOwn(results || {}, text) || typeof results[text] !== 'string' || !results[text].trim()) {
+            throw new Error('精译未返回完整译文，已保留当前页面');
+        }
+        const [, prefix, , suffix] = part.match(/^(\s*)([\s\S]*?)(\s*)$/);
+        return prefix + results[text].trim() + suffix;
+    }).join(''));
+}
+
+function isRefinementCurrent(session) {
+    const pending = session.observer?.takeRecords() || [];
+    if (pending.some(record => record.type === 'childList' || session.nodes.some(item => item.node === record.target))) session.changed = true;
+    return refinementSession === session && session.requestId === selectionRequestId &&
+        session.generation === translationGeneration && !session.changed &&
+        session.nodes.every(item => item.node.isConnected && item.node.nodeValue === item.current &&
+            (!item.parent || item.node.parentNode === item.parent));
+}
+
+async function showRefinementPopup(node, x, y) {
+    hideOriginalTooltip();
+    prepareSelectionPopup(x + window.scrollX, y + window.scrollY, '单段精译预览');
+    const session = { requestId: selectionRequestId, generation: translationGeneration, nodes: [] };
+    refinementSession = session;
+    const title = document.createElement('div');
+    title.className = 'yx-popup-engine-label';
+    title.textContent = '单段精译 · 确认后才替换网页';
+    selectionPopup.appendChild(title);
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    status.textContent = '正在读取已配置的 AI 引擎…';
+    selectionPopup.appendChild(status);
+    appendPopupClose(selectionPopup, '取消');
+    positionSelectionPopup();
+    try {
+        session.nodes = collectRefinementNodes(node);
+        if (typeof MutationObserver !== 'undefined') {
+            session.observer = new MutationObserver(records => {
+                if (records.some(record => record.type === 'childList' || session.nodes.some(item => item.node === record.target))) session.changed = true;
+            });
+            const root = node.parentNode?.closest?.('p,li,blockquote,h1,h2,h3,h4,h5,h6') || node;
+            session.observer.observe(root, { subtree: true, childList: true, characterData: true });
+        }
+        const response = await sendMessageWithRetry({ type: 'GET_REFINEMENT_ENGINES' });
+        if (!isRefinementCurrent(session)) {
+            if (refinementSession === session) status.textContent = '页面内容已变化，请关闭后重新发起精译。';
+            return;
+        }
+        if (!response?.success || !Array.isArray(response.engines)) throw new Error('无法读取精译引擎，请稍后重试');
+        const engines = response.engines.filter(engine => engine.configured === true);
+        if (!engines?.length) { status.textContent = '请先在扩展弹窗配置并保存一个 AI 引擎密钥，再回来精译。'; return; }
+        const label = document.createElement('label');
+        label.textContent = '精译引擎（原文将发送到该服务）';
+        const select = document.createElement('select');
+        for (const engine of engines) {
+            const option = document.createElement('option');
+            option.value = engine.id;
+            option.textContent = engine.name;
+            select.appendChild(option);
+        }
+        if (engines.some(engine => engine.id === response.selectedEngine)) select.value = response.selectedEngine;
+        label.appendChild(select);
+        selectionPopup.insertBefore(label, status);
+        const preview = document.createElement('div');
+        preview.className = 'yx-popup-result';
+        selectionPopup.insertBefore(preview, status);
+        const request = document.createElement('button');
+        request.type = 'button';
+        request.textContent = '生成精译预览';
+        selectionPopup.insertBefore(request, status);
+        const confirm = document.createElement('button');
+        confirm.type = 'button';
+        confirm.textContent = '确认替换本段';
+        confirm.hidden = true;
+        selectionPopup.insertBefore(confirm, status);
+        let revision = 0;
+        let translations;
+        select.addEventListener('change', () => {
+            revision++;
+            translations = null;
+            preview.textContent = '';
+            confirm.hidden = true;
+            request.disabled = false;
+            status.textContent = '选择引擎后生成预览，页面暂不改变。';
+        });
+        request.addEventListener('click', async e => {
+            if (!e.isTrusted || request.disabled) return;
+            if (!isRefinementCurrent(session)) { status.textContent = '页面内容已变化，请关闭后重新发起精译。'; return; }
+            const currentRevision = ++revision;
+            const engine = select.value;
+            request.disabled = true;
+            confirm.hidden = true;
+            translations = null;
+            preview.textContent = '';
+            status.textContent = '精译中…页面保持当前译文';
+            try {
+                if (isTranslating) throw new Error('整页翻译进行中，请稍后重试');
+                if (!chrome.runtime?.id) throw new Error('扩展已更新，请刷新网页后重试');
+                const settings = await chrome.storage.local.get(['target_lang']);
+                const targetLang = settings.target_lang || 'zh-CN';
+                if (currentRevision !== revision || refinementSession !== session) return;
+                if (!isRefinementCurrent(session)) throw new Error('页面内容已变化，请关闭后重新精译');
+                const texts = [...new Set(session.nodes.flatMap(item => item.parts.map(part => part.trim()).filter(Boolean)))];
+                const results = Object.create(null);
+                for (const chunk of chunkTranslationTexts(texts)) {
+                    if (currentRevision !== revision || refinementSession !== session) return;
+                    if (!isRefinementCurrent(session)) throw new Error('页面内容已变化，请关闭后重新精译');
+                    const refined = await sendMessageWithRetry({ type: 'REFINE_TEXT', texts: chunk, targetLang, engine });
+                    if (currentRevision !== revision || refinementSession !== session) return;
+                    if (!isRefinementCurrent(session)) throw new Error('页面内容已变化，请关闭后重新精译');
+                    if (!refined?.success || refined.engine !== engine || refined.targetLang !== targetLang) throw new Error('精译失败，请重试；页面已保留原有译文');
+                    Object.assign(results, refined.results);
+                }
+                translations = buildRefinementPreview(session.nodes, results);
+                preview.textContent = translations.join('');
+                status.textContent = '实际来源：' + translationSourceName(engine) + '；确认后按原节点替换本段';
+                confirm.hidden = false;
+            } catch (error) {
+                if (refinementSession === session && currentRevision === revision) status.textContent = error.message;
+            } finally {
+                if (refinementSession === session && currentRevision === revision) { request.disabled = false; positionSelectionPopup(); }
+            }
+        });
+        confirm.addEventListener('click', e => {
+            if (!e.isTrusted) return;
+            if (!translations || !isRefinementCurrent(session)) { status.textContent = '页面内容已变化，未替换，请关闭后重试。'; confirm.hidden = true; return; }
+            session.observer?.disconnect();
+            session.nodes.forEach((item, index) => {
+                if (!originalTextMap.has(item.node)) originalTextMap.set(item.node, item.source);
+                applyTextToNode(item.node, translations[index].trim());
+            });
+            hideSelectionPopup();
+            showToast('已替换本段精译，可随时还原原文', 'success');
+        });
+        status.textContent = '选择引擎后生成预览，页面暂不改变。';
+        select.focus();
+        positionSelectionPopup();
+    } catch (error) {
+        if (refinementSession === session) { status.textContent = error.message || '无法读取精译配置'; positionSelectionPopup(); }
+    }
+}
+
+function translationSourceName(engine) {
+    return ({ google_free: 'Google 免费', google_cloud: 'Google Cloud', deepl: 'DeepL', baidu: '百度',
+        openai: 'OpenAI', claude: 'Claude', deepseek: 'DeepSeek', minimax: 'MiniMax', glm: 'GLM',
+        mymemory: 'MyMemory', local_cache: '本地缓存', unknown: '未知来源' })[engine] || '未知来源';
+}
+
+function summarizeTranslationSources(sources) {
+    const counts = Object.create(null);
+    for (const engine of sources.values()) counts[engine] = (counts[engine] || 0) + 1;
+    return counts;
 }
 
 // 监听选中事件
@@ -550,7 +809,7 @@ function initSelectionTranslate() {
             isSensitiveHost(window.location.hostname, window.location.protocol)
         )) return;
         // 忽略点击在气泡上的情况
-        if (selectionPopup && selectionPopup.contains(e.target)) return;
+        if (e.target?.closest?.('[data-yx-ui]')) return;
 
         if (selectionPopupTimeout) {
             clearTimeout(selectionPopupTimeout);
@@ -588,7 +847,7 @@ function initSelectionTranslate() {
         if (!selectionPopup?.contains(e.target)) hideSelectionPopup();
     }, true);
     document.addEventListener('keydown', e => {
-        if (e.key === 'Escape') hideSelectionPopup();
+        if (e.key === 'Escape') { hideSelectionPopup(); hideOriginalTooltip(); }
     });
 }
 
@@ -1048,6 +1307,7 @@ function clearCache() {
 }
 
 function restoreOriginal(silent = false) {
+    hideSelectionPopup();
     // 作废所有在途翻译：之后回来的 chunk 响应会因代际不符被丢弃，不会覆盖已还原内容
     translationGeneration++;
     if (!silent) showToast('正在还原原文...', 'loading');
@@ -1177,6 +1437,7 @@ async function _doTranslation(root = document.body, touchedKeys = new Set(), isD
         ? pageRetryState : null;
     if (isFullPage) pageRetryState = null;
     const received = new Map();
+    const receivedSources = new Map();
     const retryResults = new Map();
     const missing = new Set();
     if (force) retryCacheBypass.clear();
@@ -1189,6 +1450,7 @@ async function _doTranslation(root = document.body, touchedKeys = new Set(), isD
             if (!text) continue;
             if (retry?.results.has(text)) {
                 received.set(text, retry.results.get(text));
+                receivedSources.set(text, retry.sources?.get(text) || 'unknown');
                 retryResults.set(text, retry.results.get(text));
                 continue;
             }
@@ -1197,6 +1459,7 @@ async function _doTranslation(root = document.body, touchedKeys = new Set(), isD
             const cached = retryCacheBypass.has(key) ? undefined : cacheGet(key);
             if (cached !== undefined) {
                 received.set(text, cached);
+                receivedSources.set(text, 'local_cache');
                 touchedKeys.add(key);
             } else {
                 missing.add(text);
@@ -1259,8 +1522,9 @@ async function _doTranslation(root = document.body, touchedKeys = new Set(), isD
                 const translated = response.results?.[text];
                 if (!Object.hasOwn(response.results || {}, text) || typeof translated !== 'string' || !translated.trim()) continue;
                 received.set(text, translated);
+                receivedSources.set(text, typeof response.sources?.[text] === 'string' ? response.sources[text] : 'unknown');
                 batchSuccess++;
-                if (Object.hasOwn(response.cacheableResults || {}, text)) {
+                if (Object.hasOwn(response.cacheableResults || {}, text) && (!response.sources || response.sources[text] === engine)) {
                     cacheEntries[keyFor(text)] = translated;
                     retryCacheBypass.delete(keyFor(text));
                 } else {
@@ -1282,9 +1546,13 @@ async function _doTranslation(root = document.body, touchedKeys = new Set(), isD
     isTranslated = isTranslated || applied.size > 0;
     flushCacheTouches(touchedKeys);
     if (isFullPage && retryRevision === pageRetryRevision && applied.size < plans.size && retryResults.size) {
-        pageRetryState = { results: retryResults, targetLang, engine, fallbackUsed };
+        pageRetryState = { results: retryResults, sources: new Map([...receivedSources].filter(([text]) => retryResults.has(text))), targetLang, engine, fallbackUsed };
     }
-    return { total: plans.size, completed: applied.size, failed: plans.size - applied.size, fallbackUsed, failureReason, targetLang, engine };
+    const sourceCounts = summarizeTranslationSources(receivedSources);
+    const sourceSummary = Object.entries(sourceCounts).length
+        ? '本次来源：' + Object.entries(sourceCounts).map(([id, count]) => translationSourceName(id) + ' ' + count + ' 片段').join('、') : '';
+    return { total: plans.size, completed: applied.size, failed: plans.size - applied.size, fallbackUsed, failureReason,
+        targetLang, engine, sourceSummary, sourceCounts, sources: Object.fromEntries(receivedSources) };
 }
 
 function applyTextToNode(node, translatedText) {
@@ -1422,6 +1690,8 @@ let autoTranslateTriggered = false; // 防止重复触发
 // 触发自动翻译
 async function startPageTranslation(force = false) {
     if (isTranslating) return;
+    hideSelectionPopup();
+    hideOriginalTooltip();
     const generation = translationGeneration;
     resetDynamicTranslationBudget();
     pageOutcome = null;
@@ -1435,7 +1705,8 @@ async function startPageTranslation(force = false) {
                 : '翻译失败，请重试')
             : (outcome.total ? '翻译完成' : '没有需要翻译的内容');
         if (outcome.failureReason) message += '；' + outcome.failureReason;
-        if (outcome.fallbackUsed) message += '（部分使用免费备用引擎）';
+        if (outcome.fallbackUsed) message += '（部分使用备用引擎）';
+        if (outcome.sourceSummary) message += '；' + outcome.sourceSummary;
         pageOutcome = { ...outcome, message };
         if (outcome.failed) autoTranslateTriggered = true; // 不因切回标签页静默重试失败请求
         showToast(message, outcome.failed ? 'error' : 'success');
@@ -1623,11 +1894,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.target_lang || changes.translate_engine) {
         // 立即作废旧请求，避免设置切换后在途译文继续回写或写错缓存。
         if (isTranslated || isTranslating) restoreOriginal(true);
-        else translationGeneration++;
+        else { translationGeneration++; hideSelectionPopup(); hideOriginalTooltip(); }
         pageOutcome = null;
         autoTranslateTriggered = true;
     }
-    if (changes.bilingual_mode && document.body) updateBilingualMode(changes.bilingual_mode.newValue);
+    if (changes.api_keys) { hideSelectionPopup(); hideOriginalTooltip(); }
+    if (changes.bilingual_mode && document.body) { hideSelectionPopup(); hideOriginalTooltip(); updateBilingualMode(changes.bilingual_mode.newValue); }
 });
 
 // ===== 测试导出（仅 Node 环境；浏览器中 module 未定义，不影响运行）=====

@@ -1,6 +1,6 @@
 # Privacy Policy for YX Clean Translator / YX 纯净网页翻译隐私政策
 
-**Last updated / 最后更新日期:** September 4, 2026
+**Last updated / 最后更新日期:** November 8, 2026
 
 ---
 
@@ -44,6 +44,8 @@ What is sent to the selected engine:
 *   No cookies or personal identifiers.
 
 Text typed into `<input>` / `<textarea>` controls and editable text inside `contenteditable` elements is excluded from translation requests. Labels or hint attributes on otherwise supported elements may still be translated. You should remain cautious on pages that display sensitive information as ordinary page text (e.g., personal data or financial details); sites recognized as sensitive by the extension are not auto-translated, and you can set any site to "never" in site preferences.
+
+The engine connection test sends the fixed word `Hello` using the saved configuration, without fallback services or translation-cache writes. Paragraph refinement sends the selected paragraph's original text to the AI engine you explicitly choose; it previews results before you confirm replacing page text and does not use fallback services. Saving a correction as a glossary entry requires explicit confirmation and uses Chrome Sync as described below.
 
 Each third-party service has its own privacy policy that governs how they process the data you send through this extension. Please consult their respective policies:
 
@@ -127,6 +129,8 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 *   不附带 Cookie 或任何个人标识符。
 
 用户在 `<input>` / `<textarea>` 中输入的内容，以及 `contenteditable` 元素内的可编辑文本**不会**进入翻译请求；其他受支持元素的标签或提示属性仍可能被翻译。对于以普通页面文本形式显示的敏感信息（例如个人资料、财务数据等），您仍应谨慎；被扩展识别为敏感的站点不会自动翻译，也可通过“网站偏好”将任意站点设为“从不翻译”。
+
+「测试连接」只使用已保存配置发送固定短词 `Hello`，不使用备用服务、不写翻译缓存。「精译本段」会将该段原文发送至您明确选择的 AI 引擎，先预览、确认后才替换网页，不使用备用服务。将纠错保存为术语需要明确确认，并按下文说明使用 Chrome 同步存储。
 
 各第三方服务有各自的隐私政策，您发送的数据由其自行处理，请分别参考：
 

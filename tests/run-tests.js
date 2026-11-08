@@ -576,7 +576,10 @@ await describe('popup 与 background 语言/引擎选项一致性 [静态解析 
 }
 
 // ===== 运行 + 输出 =====
-main().then(() => require('./translation-regressions')(it)).then(() => {
+main().then(() => require('./translation-regressions')(it))
+    .then(() => require('./engine-regressions')(it))
+    .then(() => require('./reading-regressions')(it))
+    .then(() => require('./popup-engine-regressions')(it)).then(() => {
     console.log('\n' + '='.repeat(50));
     console.log(`  测试完成: ${passedTests}/${totalTests} 通过`);
     if (failedTests > 0) {

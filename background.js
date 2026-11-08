@@ -315,6 +315,12 @@ function resetTranslationRequestBudgets() {
 
 // 消息监听（统一处理所有消息类型）
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.type === 'GET_REFINEMENT_ENGINES' || request.type === 'REFINE_TEXT' ||
+      request.type === 'SAVE_GLOSSARY_CORRECTION' || request.type === 'TEST_ENGINE_CONNECTION' ||
+      request.type === 'ADD_GLOSSARY_ITEM' || request.type === 'DELETE_GLOSSARY_ITEM') {
+    handleReadingRequest(request, sender).then(sendResponse);
+    return true;
+  }
   if (request.type === 'TRANSLATE_TEXT_BATCH') {
     (async () => {
       try {
@@ -393,26 +399,31 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
         const results = {};
 
+        const primarySources = Object.create(null);
+        const googleSources = Object.create(null);
         if (engine === 'google_free') {
           // 当前引擎是 google_free，只返回一个结果
-          const r = await translateBulk([text], targetLang, controller.signal);
+          const r = await translateBulk([text], targetLang, controller.signal, primarySources);
           results.primary = { engine: ENGINE_NAMES.google_free, text: r[text],
+            sourceEngine: primarySources[text], sourceName: sourceEngineName(primarySources[text]),
             error: typeof r[text] === 'string' ? null : '未取得译文，请重试' };
         } else {
           // 并行调用：当前引擎 + google_free
           const [primaryResult, googleResult] = await Promise.allSettled([
-            translateByEngine([text], targetLang, engine, apiKeys, controller.signal),
-            translateBulk([text], targetLang, controller.signal)
+            translateByEngine([text], targetLang, engine, apiKeys, controller.signal, () => {}, primarySources),
+            translateBulk([text], targetLang, controller.signal, googleSources)
           ]);
 
           results.primary = {
             engine: ENGINE_NAMES[engine] || engine,
+            sourceEngine: primarySources[text], sourceName: sourceEngineName(primarySources[text]),
             text: primaryResult.status === 'fulfilled' ? primaryResult.value[text] : undefined,
             error: primaryResult.status === 'fulfilled' && typeof primaryResult.value[text] === 'string'
               ? null : '未取得译文，请重试'
           };
           results.secondary = {
             engine: ENGINE_NAMES.google_free,
+            sourceEngine: googleSources[text], sourceName: sourceEngineName(googleSources[text]),
             text: googleResult.status === 'fulfilled' ? googleResult.value[text] : undefined,
             error: googleResult.status === 'fulfilled' && typeof googleResult.value[text] === 'string'
               ? null : '未取得译文，请重试'
@@ -649,8 +660,144 @@ function normalizeEngine(raw) {
   return ALLOWED_ENGINES.has(raw) ? raw : 'google_free';
 }
 
+function sourceEngineName(engine) {
+  return engine === 'mymemory' ? 'MyMemory' : ENGINE_NAMES[engine];
+}
+
+function engineConfigured(engine, apiKeys) {
+  const present = key => typeof apiKeys?.[key] === 'string' && !!apiKeys[key].trim();
+  return engine === 'google_free' || (engine === 'baidu'
+    ? present('baidu_appid') && present('baidu_key') : present(engine));
+}
+
+function providerHttpError(statusCode) {
+  const error = new Error('翻译服务请求失败');
+  if (Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599) {
+    error.statusCode = statusCode;
+  }
+  return error;
+}
+
+let glossarySaveQueue = Promise.resolve();
+function updateGlossary(request) {
+  const deleting = request.type === 'DELETE_GLOSSARY_ITEM';
+  let item;
+  if (deleting) {
+    if (typeof request.signature !== 'string' || !request.signature.trim() || request.signature.length > 602) {
+      throw new Error('invalid glossary signature');
+    }
+  } else {
+    item = {};
+    for (const field of ['keyword', 'badWord', 'goodWord']) {
+      if (typeof request[field] !== 'string' || !request[field].trim() || request[field].length > 200) {
+        throw new Error('术语各项须为1至200字');
+      }
+      item[field] = request[field].trim();
+    }
+  }
+  const operation = glossarySaveQueue.then(async () => {
+    if (!chrome.runtime?.id) throw new Error('扩展连接已失效');
+    const stored = await chrome.storage.sync.get(['user_glossary']);
+    if (stored.user_glossary !== undefined && !Array.isArray(stored.user_glossary)) {
+      throw new Error('术语数据异常，请先检查已有术语');
+    }
+    const items = stored.user_glossary || [];
+    if (items.some(existing => !existing || ['keyword', 'badWord', 'goodWord']
+        .some(field => typeof existing[field] !== 'string' || !existing[field].trim()))) {
+      throw new Error('术语数据异常，请先检查已有术语');
+    }
+    if (deleting) {
+      const remaining = items.filter(existing => `${existing.keyword}\u0001${existing.badWord}\u0001${existing.goodWord}` !== request.signature);
+      if (remaining.length !== items.length) {
+        await chrome.storage.sync.set({ user_glossary: remaining });
+        compiledGlossary = null;
+      }
+      return;
+    }
+    if (items.some(existing => existing?.keyword === item.keyword &&
+        existing?.badWord === item.badWord && existing?.goodWord === item.goodWord)) return;
+    if (items.length >= 1000) throw new Error('术语已达1000条，请先删除不需要的条目');
+    await chrome.storage.sync.set({ user_glossary: [...items, item] });
+    compiledGlossary = null;
+  });
+  glossarySaveQueue = operation.catch(() => {});
+  return operation;
+}
+
+// 页面入口仅接受限额文本；连接测试只接受扩展页，并且绝不走备用供应商。
+async function handleReadingRequest(request, sender) {
+  let controller;
+  let timeoutId;
+  try {
+    if (!chrome.runtime?.id) throw new Error('forbidden');
+    if (request.type === 'TEST_ENGINE_CONNECTION' || request.type === 'ADD_GLOSSARY_ITEM' ||
+        request.type === 'DELETE_GLOSSARY_ITEM') {
+      if (sender?.tab || sender?.id !== chrome.runtime.id) throw new Error('forbidden');
+    } else {
+      requireContentTab(sender);
+    }
+    if (request.type === 'SAVE_GLOSSARY_CORRECTION' || request.type === 'ADD_GLOSSARY_ITEM' ||
+        request.type === 'DELETE_GLOSSARY_ITEM') {
+      await updateGlossary(request);
+      return { success: true };
+    }
+    const settings = await chrome.storage.local.get(['translate_engine', 'api_keys']);
+    const apiKeys = settings.api_keys && typeof settings.api_keys === 'object' ? settings.api_keys : {};
+    if (request.type === 'GET_REFINEMENT_ENGINES') {
+      return { success: true, selectedEngine: normalizeEngine(settings.translate_engine),
+        engines: Object.entries(ENGINE_REGISTRY).filter(([, info]) => info.isLLM)
+          .map(([id, info]) => ({ id, name: info.name, configured: engineConfigured(id, apiKeys) })) };
+    }
+    const engine = request.engine;
+    if (!ALLOWED_ENGINES.has(engine) || (request.type === 'REFINE_TEXT' && !ENGINE_REGISTRY[engine].isLLM)) {
+      throw new Error('invalid translation engine');
+    }
+    if (!engineConfigured(engine, apiKeys)) throw new Error('请先保存该引擎的密钥');
+    let texts = ['Hello'];
+    let targetLang = 'zh-CN';
+    if (request.type === 'REFINE_TEXT') {
+      if (!ALLOWED_TARGET_LANGS.has(request.targetLang)) throw new Error('invalid target language');
+      targetLang = request.targetLang;
+      const validated = validateTranslationTexts(request.texts);
+      texts = [...new Set(validated.texts)];
+      if (!consumeTranslationRequestBudget(sender.tab.id, validated.totalChars)) {
+        throw new Error('translation rate limit exceeded');
+      }
+    }
+    controller = new AbortController();
+    timeoutId = setTimeout(() => controller.abort(), 15000);
+    const sources = Object.create(null);
+    const results = await translateDirectByEngine(texts, targetLang, engine, apiKeys, controller.signal, sources);
+    if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (request.type === 'TEST_ENGINE_CONNECTION') {
+      return { success: typeof results.Hello === 'string' && !!results.Hello.trim(), engine,
+        message: typeof results.Hello === 'string' && results.Hello.trim() ? '连接成功，已取得测试译文' : '连接失败：服务未返回有效译文' };
+    }
+    return { success: Object.keys(results).length > 0, results, targetLang, engine, sources,
+      error: Object.keys(results).length === texts.length ? undefined : '部分文本未取得译文，请重试' };
+  } catch (error) {
+    if (request.type === 'TEST_ENGINE_CONNECTION' && Number.isInteger(error?.statusCode) &&
+        error.statusCode >= 100 && error.statusCode <= 599) {
+      const message = `连接失败（HTTP ${error.statusCode}）`;
+      return { success: false, engine: request.engine, statusCode: error.statusCode, error: message, message };
+    }
+    const safeMessages = new Set(['forbidden', 'invalid translation engine', 'invalid target language',
+      'invalid translation request', 'translation rate limit exceeded', '请先保存该引擎的密钥',
+      '术语各项须为1至200字', '术语数据异常，请先检查已有术语', '术语已达1000条，请先删除不需要的条目',
+      'invalid glossary signature']);
+    const message = safeMessages.has(error?.message) ? error.message :
+      controller?.signal.aborted || error?.name === 'AbortError' ? '请求超时，请重试' :
+      ['SAVE_GLOSSARY_CORRECTION', 'ADD_GLOSSARY_ITEM', 'DELETE_GLOSSARY_ITEM'].includes(request.type)
+        ? '术语保存失败，请检查同步存储后重试' : '请求失败，请检查已保存的密钥、网络或服务权限';
+    return { success: false, engine: ALLOWED_ENGINES.has(request.engine) ? request.engine : undefined,
+      error: message, message };
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  }
+}
+
 async function _handleBatchTranslation(texts, context = {}) {
-  texts = validateTranslationTexts(texts).texts;
+  texts = [...new Set(validateTranslationTexts(texts).texts)];
   // 一次性读取目标语言和引擎设置
   let targetLang = 'zh-CN';
   let engine = 'google_free';
@@ -692,6 +839,7 @@ async function _handleBatchTranslation(texts, context = {}) {
   // 并行发送合并请求（最多 8 个并发）
   const results = Object.create(null);
   const cacheableResults = Object.create(null);
+  const sources = Object.create(null);
   let fallbackUsed = false;
   const PARALLEL = 8;
   const TRANSLATE_TIMEOUT_MS = 15000;
@@ -701,13 +849,14 @@ async function _handleBatchTranslation(texts, context = {}) {
     const promises = batch.map(group => {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), TRANSLATE_TIMEOUT_MS);
-      let usedFallback = false;
       return translateByEngine(group, targetLang, engine, apiKeys, controller.signal, () => {
-        usedFallback = true;
         fallbackUsed = true;
-      })
+      }, sources)
         .then(translations => {
-          if (!usedFallback) Object.assign(cacheableResults, translations);
+          for (const [text, translated] of Object.entries(translations)) {
+            if (sources[text] === engine) cacheableResults[text] = translated;
+            else fallbackUsed = true;
+          }
           return translations;
         })
         .catch(e => {
@@ -724,29 +873,37 @@ async function _handleBatchTranslation(texts, context = {}) {
     const batchResults = await Promise.all(promises);
     batchResults.forEach(r => Object.assign(results, r));
   }
-  return { results, cacheableResults, fallbackUsed, targetLang, engine };
+  return { results, cacheableResults, fallbackUsed, targetLang, engine, sources };
+}
+
+// 直接调用与带回退的路由共用供应商实现，连接测试不会借免费引擎报告成功。
+async function translateDirectByEngine(texts, targetLang, engine, apiKeys, signal, sources = Object.create(null), allowFallback = false) {
+  let results;
+  switch (engine) {
+    case 'google_cloud':
+      results = await translateGoogleCloud(texts, targetLang, apiKeys.google_cloud, signal); break;
+    case 'deepl':
+      results = await translateDeepL(texts, targetLang, apiKeys.deepl, signal); break;
+    case 'baidu':
+      results = await translateBaidu(texts, targetLang, apiKeys.baidu_appid, apiKeys.baidu_key, signal); break;
+    case 'openai':
+    case 'claude':
+    case 'deepseek':
+    case 'minimax':
+    case 'glm':
+      results = await translateWithLLM(texts, targetLang, engine, apiKeys[engine], signal); break;
+    case 'google_free':
+      return translateBulk(texts, targetLang, signal, sources, allowFallback);
+    default: throw new Error('invalid translation engine');
+  }
+  for (const text of Object.keys(results)) sources[text] = engine;
+  return results;
 }
 
 // 根据引擎选择路由到不同翻译函数
-async function translateByEngine(texts, targetLang, engine, apiKeys, signal, onFallback = () => {}) {
+async function translateByEngine(texts, targetLang, engine, apiKeys, signal, onFallback = () => {}, sources = Object.create(null)) {
   try {
-    switch (engine) {
-      case 'google_cloud':
-        return await translateGoogleCloud(texts, targetLang, apiKeys.google_cloud, signal);
-      case 'deepl':
-        return await translateDeepL(texts, targetLang, apiKeys.deepl, signal);
-      case 'baidu':
-        return await translateBaidu(texts, targetLang, apiKeys.baidu_appid, apiKeys.baidu_key, signal);
-      case 'openai':
-      case 'claude':
-      case 'deepseek':
-      case 'minimax':
-      case 'glm':
-        return await translateWithLLM(texts, targetLang, engine, apiKeys[engine], signal);
-      case 'google_free':
-      default:
-        return await translateBulk(texts, targetLang, signal);
-    }
+    return await translateDirectByEngine(texts, targetLang, engine, apiKeys, signal, sources, true);
   } catch (e) {
     // abort 直接抛给上层，不进入回退逻辑（防止 abort 后还继续打 google_free）
     if (signal?.aborted || e?.name === 'AbortError') throw e;
@@ -754,7 +911,7 @@ async function translateByEngine(texts, targetLang, engine, apiKeys, signal, onF
     // 非google_free引擎失败时回退到免费Google翻译
     if (engine !== 'google_free') {
       onFallback();
-      return await translateBulk(texts, targetLang, signal);
+      return await translateBulk(texts, targetLang, signal, sources);
     }
     throw e;
   }
@@ -774,13 +931,14 @@ function parseBulkResponse(data, expectedCount) {
 }
 
 // 多条文本合并为一次 API 请求（用 \n 分隔）
-async function translateBulk(texts, targetLang, signal) {
+async function translateBulk(texts, targetLang, signal, sources = Object.create(null), allowFallback = true) {
   // 组内去重：相同原文只翻一次（结果 map 以原文为 key，调用方仍能命中重复项）
   const uniqueTexts = [...new Set(texts)];
 
   // 单条文本走原有逻辑
   if (uniqueTexts.length === 1) {
-    const r = await translateSingle(uniqueTexts[0], 0, targetLang, signal);
+    const r = await translateSingle(uniqueTexts[0], 0, targetLang, signal, allowFallback);
+    sources[r.original] = r.sourceEngine;
     return { [r.original]: r.translated };
   }
 
@@ -791,9 +949,9 @@ async function translateBulk(texts, targetLang, signal) {
 
     if (response.status === 429) {
       // 限流时回退到逐条翻译（带重试）
-      return await translateBulkFallback(uniqueTexts, targetLang, signal);
+      return await translateBulkFallback(uniqueTexts, targetLang, signal, sources, allowFallback);
     }
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw providerHttpError(response.status);
 
     const data = await response.json();
 
@@ -810,25 +968,26 @@ async function translateBulk(texts, targetLang, signal) {
           t = await refineTranslation(uniqueTexts[i], t);
         }
         results[uniqueTexts[i]] = t;
+        sources[uniqueTexts[i]] = 'google_free';
       }
       return results;
     }
 
     // 行数不匹配：回退逐条翻译
     console.warn(`YX翻译: 合并翻译行数不匹配 (期望 ${uniqueTexts.length}, 得到 ${translated.length})，回退逐条翻译`);
-    return await translateBulkFallback(uniqueTexts, targetLang, signal);
+    return await translateBulkFallback(uniqueTexts, targetLang, signal, sources, allowFallback);
   } catch (e) {
     if (signal?.aborted || e?.name === 'AbortError') throw e;
     console.warn('YX翻译: 合并翻译失败，回退逐条翻译', e.message);
-    return await translateBulkFallback(uniqueTexts, targetLang, signal);
+    return await translateBulkFallback(uniqueTexts, targetLang, signal, sources, allowFallback);
   }
 }
 
 // 合并翻译失败时的逐条回退
-async function translateBulkFallback(texts, targetLang, signal) {
+async function translateBulkFallback(texts, targetLang, signal, sources = Object.create(null), allowFallback = true) {
   const results = {};
   const promises = texts.map(text =>
-    translateSingle(text, 0, targetLang, signal)
+    translateSingle(text, 0, targetLang, signal, allowFallback)
       .catch(e => {
         if (signal?.aborted || e?.name === 'AbortError') throw e;
         return null;
@@ -836,7 +995,10 @@ async function translateBulkFallback(texts, targetLang, signal) {
   );
   const individual = await Promise.all(promises);
   individual.forEach(r => {
-    if (r) results[r.original] = r.translated;
+    if (r) {
+      results[r.original] = r.translated;
+      sources[r.original] = r.sourceEngine;
+    }
   });
   return results;
 }
@@ -870,7 +1032,7 @@ async function translateGoogleCloud(texts, targetLang, apiKey, signal) {
 
   if (!response.ok) {
     // 错误体不透传，避免泄漏 key 片段或请求摘要
-    throw new Error(`Google Cloud API 错误 ${response.status}`);
+    throw providerHttpError(response.status);
   }
 
   const data = await response.json();
@@ -909,7 +1071,7 @@ async function translateDeepL(texts, targetLang, apiKey, signal) {
 
   if (!response.ok) {
     // 错误体不透传，避免泄漏 key 片段或请求摘要
-    throw new Error(`DeepL API 错误 ${response.status}`);
+    throw providerHttpError(response.status);
   }
 
   const data = await response.json();
@@ -1112,7 +1274,7 @@ async function translateBaidu(texts, targetLang, appId, key, signal) {
     signal
   });
 
-  if (!response.ok) throw new Error(`百度翻译 HTTP ${response.status}`);
+  if (!response.ok) throw providerHttpError(response.status);
 
   const data = await response.json();
   if (data.error_code) throw new Error('百度翻译服务返回错误');
@@ -1239,7 +1401,7 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
 
   if (!response.ok) {
     // 错误体不透传，避免泄漏 key 片段或请求摘要
-    throw new Error(`${engine} API 错误 ${response.status}`);
+    throw providerHttpError(response.status);
   }
 
   const data = await response.json();
@@ -1255,8 +1417,7 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
   // 解析编号格式的翻译结果（纯函数，便于测试）
   const results = parseLLMReply(replyText, texts);
 
-  // LLM翻译不需要术语校对（大模型翻译质量足够好）
-  return results;
+  return mapTranslationResults(texts, texts.map(text => results[text]), targetLang);
 }
 
 const AI_GLOSSARY = {
@@ -2136,7 +2297,7 @@ async function translateFallback(text, targetLang = 'zh-CN', signal) {
     const langPair = `auto|${targetLang}`;
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(langPair)}`;
     const response = await fetch(url, { signal });
-    if (!response.ok) throw new Error(`MyMemory HTTP ${response.status}`);
+    if (!response.ok) throw providerHttpError(response.status);
     const data = await response.json();
     if (Number(data?.responseStatus) === 200 && typeof data.responseData?.translatedText === 'string' && data.responseData.translatedText.trim()) {
       return data.responseData.translatedText;
@@ -2150,7 +2311,7 @@ async function translateFallback(text, targetLang = 'zh-CN', signal) {
 }
 
 // 翻译单条文本（带重试和退避机制）
-async function translateSingle(text, retryCount = 0, targetLang = 'zh-CN', signal) {
+async function translateSingle(text, retryCount = 0, targetLang = 'zh-CN', signal, allowFallback = true) {
   if (!text || !text.trim()) return { original: text, translated: text };
 
   const MAX_RETRIES = 2;
@@ -2166,11 +2327,11 @@ async function translateSingle(text, retryCount = 0, targetLang = 'zh-CN', signa
       console.warn(`YX翻译: API 限流，${delay}ms 后重试...`);
       await new Promise(resolve => setTimeout(resolve, delay));
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      return translateSingle(text, retryCount + 1, targetLang, signal);
+      return translateSingle(text, retryCount + 1, targetLang, signal, allowFallback);
     }
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      throw providerHttpError(response.status);
     }
 
     const data = await response.json();
@@ -2187,12 +2348,13 @@ async function translateSingle(text, retryCount = 0, targetLang = 'zh-CN', signa
         if (targetLang.startsWith('zh')) {
           translatedText = await refineTranslation(text, translatedText);
         }
-        return { original: text, translated: translatedText };
+        return { original: text, translated: translatedText, sourceEngine: 'google_free' };
       }
     }
     throw new Error('Google 未返回有效译文');
   } catch (error) {
     if (signal?.aborted || error?.name === 'AbortError') throw error;
+    if (!allowFallback) throw error;
     console.warn(`YX翻译: Google 翻译失败 - ${error.message}，尝试备选翻译源...`);
     // Google 翻译失败时尝试 MyMemory
     const fallbackResult = await translateFallback(text, targetLang, signal);
@@ -2201,7 +2363,7 @@ async function translateSingle(text, retryCount = 0, targetLang = 'zh-CN', signa
       if (targetLang.startsWith('zh')) {
         result = await refineTranslation(text, result);
       }
-      return { original: text, translated: result };
+      return { original: text, translated: result, sourceEngine: 'mymemory' };
     }
     throw new Error('翻译服务暂不可用，请稍后重试');
   }
@@ -2317,7 +2479,10 @@ async function refineTranslation(source, target) {
     const replacementInfo = directReplacements.get(badWord);
     for (const { keyword, good } of replacementInfo) {
       if (matchedKeywords.has(keyword)) {
-        result = result.split(badWord).join(good);
+        // 仅扩展词保护已有正确词，缩短词须保留完整错误词供替换。
+        result = good !== badWord && good.includes(badWord)
+          ? result.split(good).map(part => part.split(badWord).join(good)).join(good)
+          : result.split(badWord).join(good);
         break; // 一个错误译文只替换一次
       }
     }
