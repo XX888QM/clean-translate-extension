@@ -1617,7 +1617,6 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
   const engineConfig = {
     openai: {
       url: 'https://api.openai.com/v1/chat/completions',
-      model: 'gpt-4o-mini',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       buildBody: (sys, user) => JSON.stringify({
         model: 'gpt-4o-mini', messages: [
@@ -1628,7 +1627,6 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
     },
     claude: {
       url: 'https://api.anthropic.com/v1/messages',
-      model: 'claude-sonnet-4-20250514',
       headers: {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
@@ -1643,7 +1641,6 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
     },
     deepseek: {
       url: 'https://api.deepseek.com/v1/chat/completions',
-      model: 'deepseek-chat',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       buildBody: (sys, user) => JSON.stringify({
         model: 'deepseek-chat', messages: [
@@ -1654,7 +1651,6 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
     },
     minimax: {
       url: 'https://api.minimax.chat/v1/text/chatcompletion_v2',
-      model: 'MiniMax-M2.5',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       buildBody: (sys, user) => JSON.stringify({
         model: 'MiniMax-M2.5', messages: [
@@ -1665,7 +1661,6 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
     },
     glm: {
       url: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
-      model: 'glm-5',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       buildBody: (sys, user) => JSON.stringify({
         model: 'glm-5', messages: [
