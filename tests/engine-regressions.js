@@ -17,7 +17,7 @@ module.exports = async function runEngineRegressions(it) {
     const context = vm.createContext({
         console: { log: noop, warn: noop, error: noop },
         setTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); timers.push({ callback, delay, timer }); return timer; },
-        clearTimeout, setInterval: () => 0, clearInterval: noop, URLSearchParams, AbortController, DOMException,
+        clearTimeout, setInterval: () => 0, clearInterval: noop, URLSearchParams, AbortController, DOMException, TextEncoder,
         chrome: {
             runtime: { id: 'test', onMessage: { addListener: listener => listeners.push(listener) }, onInstalled: event },
             storage: { local: { get: async () => settings }, sync: {
@@ -304,6 +304,41 @@ module.exports = async function runEngineRegressions(it) {
             assert.equal(response.sources['Hello'.repeat(200)], 'openai');
             assert.equal(response.cacheableResults['Hello'.repeat(200)], '正确译文');
             assert.equal(response.fallbackUsed, false);
+        });
+        await it('划词对比各自报告故障，主引擎失败不重复请求备用线路', async () => {
+            const saved = { ...settings };
+            settings.translate_engine = 'deepl';
+            settings.api_keys = { deepl: 'test' };
+            const hosts = [];
+            try {
+                context.fetch = async url => {
+                    const host = new URL(url).hostname;
+                    hosts.push(host);
+                    if (host === 'api.deepl.com') return respond({ translations: [] });
+                    if (host === 'translate.googleapis.com') return { ok: false, status: 429, headers: { get: () => '120' } };
+                    return respond({ responseStatus: 200, responseData: { translatedText: '备用译文' } });
+                };
+                const first = await message({ type: 'TRANSLATE_COMPARE', text: 'Hello' });
+                assert.equal(first.results.primary.failureCode, 'unavailable');
+                assert.equal(first.results.secondary.sourceEngine, 'mymemory');
+                assert.equal(first.results.secondary.failureCode, undefined);
+                run('providerCooldowns.clear()');
+                hosts.length = 0;
+                context.fetch = async url => {
+                    const host = new URL(url).hostname;
+                    hosts.push(host);
+                    if (host === 'api.deepl.com') return { ok: false, status: 429 };
+                    throw new Error('fixture-network-error');
+                };
+                const second = await message({ type: 'TRANSLATE_COMPARE', text: 'Hello' });
+                assert.equal(second.results.primary.failureCode, 'limited');
+                assert.equal(second.results.secondary.failureCode, 'network');
+                assert.equal(hosts.length, 3);
+                assert.equal(JSON.stringify(second).includes('fixture-network-error'), false);
+            } finally {
+                Object.assign(settings, saved);
+                run('providerCooldowns.clear()');
+            }
         });
     } finally {
         timers.forEach(item => clearTimeout(item.timer));

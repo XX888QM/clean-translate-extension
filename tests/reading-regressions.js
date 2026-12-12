@@ -10,6 +10,7 @@ module.exports = async function runReadingRegressions(it) {
     const ctx = vm.createContext({ module: { exports: {} }, console, setTimeout, clearTimeout,
         chrome: { runtime: { id: 'test', onMessage: { addListener: noop } },
             storage: { onChanged: { addListener: fn => changes.push(fn) } } },
+        ...require('../site-policy.js'),
         window: { addEventListener: noop }, document: { addEventListener: noop, getElementById: () => null },
         NodeFilter: { SHOW_TEXT: 4 }, Node: { ELEMENT_NODE: 1 } });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../content.js'), 'utf8'), ctx);
@@ -181,7 +182,7 @@ module.exports = async function runReadingRegressions(it) {
     await it('部分失败重试保留实际备用来源，缓存命中单独注明本地缓存', async () => {
         resetParagraph();
         ctx.document.title = '';
-        run('getTextNodes = () => nodes; getTranslatableAttrs = () => []; showProgressBar = () => {}; hideProgressBar = () => {}; updateProgress = () => {}; saveCache = entries => Object.entries(entries).forEach(([key,value]) => cacheSet(key,value)); translationCache.clear(); cacheLoaded = false; restoreOriginal(true)');
+        run('getTextNodes = () => nodes; getTranslatableAttrs = () => []; showProgressBar = () => {}; hideProgressBar = () => {}; updateProgress = () => {}; saveCache = entries => Object.entries(entries).forEach(([key,value]) => cacheSet(key,value)); translationCache.clear(); nodes.forEach(node => applyTextToNode(node, node.nodeValue)); restoreOriginal(true)');
         ctx.chrome.storage.local.get = async () => ({ target_lang: 'zh-CN', translate_engine: 'deepl' });
         let calls = 0;
         ctx.sendMessageWithRetry = async request => {

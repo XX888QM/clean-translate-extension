@@ -14,7 +14,7 @@ module.exports = async function runTranslationRegressions(it) {
         console: { log: noop, warn: noop, error: noop },
         module: { exports: {} },
         setTimeout, clearTimeout, setInterval: () => 0, clearInterval: noop,
-        URLSearchParams, AbortController, DOMException,
+        URLSearchParams, AbortController, DOMException, TextEncoder,
         chrome: {
             runtime: { id: 'test', onMessage: { addListener: f => listeners.push(f) }, onInstalled: event },
             storage: { local: { get: async () => settings }, sync: { get: async () => ({}) },
@@ -79,6 +79,18 @@ module.exports = async function runTranslationRegressions(it) {
             assert.deepEqual(json(await run(call)), { Hello: 'Hi' });
         }
     });
+    await it('百度批量发送统一换行，按原文重组，缺行时只保留其他完整译文', async () => {
+        context.bilingualTexts = ['Alpha\u2028Beta\r\n  Gamma', 'Other'];
+        context.fetch = async (url, options) => {
+            const lines = new URLSearchParams(options.body).get('q').split('\n');
+            assert.deepEqual(lines, ['Alpha', 'Beta', 'Gamma', 'Other']);
+            return respond({ trans_result: lines.reverse().map(src => ({ src, dst: src.toLowerCase() })) });
+        };
+        const translate = () => run('translateBaidu(bilingualTexts, "en", "id", "test")');
+        assert.deepEqual(json(await translate()), { 'Alpha\u2028Beta\r\n  Gamma': 'alpha\u2028beta\r\n  gamma', Other: 'other' });
+        context.fetch = async () => respond({ trans_result: [{ src: 'Alpha', dst: 'alpha' }, { src: 'Other', dst: 'other' }] });
+        assert.deepEqual(json(await translate()), { Other: 'other' });
+    });
     await it('中断信号不得触发备用翻译请求', async () => {
         let calls = 0;
         context.fetch = async () => { calls++; throw new DOMException('aborted', 'AbortError'); };
@@ -90,6 +102,7 @@ module.exports = async function runTranslationRegressions(it) {
     const ct = vm.createContext({
         module: { exports: {} }, console, setTimeout, clearTimeout,
         chrome: { runtime: { id: 'test', onMessage: event }, storage: { onChanged: { addListener: f => contentChanges.push(f) } } },
+        ...require('../site-policy.js'),
         window: { addEventListener: noop }, document: { addEventListener: noop, getElementById: () => null },
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../content.js'), 'utf8'), ct);
@@ -139,8 +152,8 @@ module.exports = async function runTranslationRegressions(it) {
         assert.equal(copied, '你好');
     });
     await it('重新翻译返回与原文相同的结果时，要移除旧译文并保持可还原', () => {
-        content('globalThis.item = {nodeValue:"Hello"}; originalTextMap.set(item,"Hello"); applyTextToNode(item,"你好"); globalThis.items = new Map([["Hello",[item,{__isTitle:true}]]]);');
-        content('applyBatchTranslations({Hello:"Hello"}, items); applyBatchSpecialTranslations({Hello:"Hello"}, items)');
+        content('globalThis.item = {nodeValue:"Hello"}; originalTextMap.set(item,"Hello"); applyTextToNode(item,"你好"); globalThis.items = new Map([["Hello",[item,{__isTitle:true,current:document.title,original:"Hello"}]]]);');
+        content('applyBatchTranslations({Hello:"Hello"}, items, new Map([[item, { current: item.nodeValue, original: "Hello" }]]), new Set())');
         assert.equal(ct.item.nodeValue, 'Hello');
         assert.equal(ct.document.title, 'Hello');
     });

@@ -108,34 +108,7 @@ function calculateChineseRatio(text) {
     const chineseChars = text.match(/[一-龥]/g) || [];
     return chineseChars.length / text.length;
 }
-// shouldAutoTranslate：源码内联于 content.js checkAutoTranslate，未导出，此处为镜像
-function shouldAutoTranslate(mode, sitePref, isInWhitelist, isInExcludeList, isSensitive = false) {
-    if (sitePref === 'never') return false;
-    if (isSensitive) return false;
-    if (sitePref === 'auto') return true;
-    switch (ct.resolveTranslateMode(mode)) {
-        case 'auto_all': return !isInExcludeList;
-        case 'whitelist': return isInWhitelist;
-        case 'manual': return false;
-        default: return false;
-    }
-}
-// LRU 容量淘汰镜像：真源码 MAX_CACHE_SIZE=10000，端到端测淘汰需插万级条目，故用小容量镜像验证淘汰逻辑
-function createLRUCache(maxSize) {
-    const cache = new Map();
-    return {
-        get(key) {
-            if (cache.has(key)) { const v = cache.get(key); cache.delete(key); cache.set(key, v); return v; }
-            return undefined;
-        },
-        set(key, value) {
-            if (cache.has(key)) cache.delete(key);
-            cache.set(key, value);
-            if (cache.size > maxSize) cache.delete(cache.keys().next().value);
-        },
-        size() { return cache.size; },
-    };
-}
+const { shouldAutoTranslate } = ct;
 
 // ===== 测试用例 =====
 async function main() {
@@ -185,19 +158,20 @@ await describe('LRU 内存缓存 [真源码 content.js cacheGet/cacheSet]', asyn
         reset(); ct.cacheSet('a', '1'); ct.cacheSet('b', '2'); ct.translationCache.clear();
         assert.equal(ct.translationCache.size, 0);
     });
-    // 淘汰逻辑用小容量镜像（真 MAX_CACHE_SIZE=10000）
-    await it('[镜像] 超出容量时应淘汰最旧条目', () => {
-        const c = createLRUCache(3);
-        c.set('a', '1'); c.set('b', '2'); c.set('c', '3'); c.set('d', '4');
-        assert.equal(c.get('a'), undefined);
-        assert.equal(c.get('d'), '4');
+    await it('超出容量时应淘汰最旧条目', () => {
+        reset();
+        for (let i = 0; i <= ct.MAX_CACHE_SIZE; i++) ct.cacheSet(String(i), String(i));
+        assert.equal(ct.cacheGet('0'), undefined);
+        assert.equal(ct.translationCache.size, ct.MAX_CACHE_SIZE);
     });
-    await it('[镜像] 访问后最近使用项不被淘汰', () => {
-        const c = createLRUCache(3);
-        c.set('a', '1'); c.set('b', '2'); c.set('c', '3');
-        c.get('a'); c.set('d', '4'); // 应淘汰 b
-        assert.equal(c.get('a'), '1');
-        assert.equal(c.get('b'), undefined);
+    await it('访问后最近使用项不被淘汰', () => {
+        reset();
+        for (let i = 0; i < ct.MAX_CACHE_SIZE; i++) ct.cacheSet(String(i), String(i));
+        ct.cacheGet('0');
+        ct.cacheSet('extra', '新增');
+        assert.equal(ct.cacheGet('0'), '0');
+        assert.equal(ct.cacheGet('1'), undefined);
+        reset();
     });
 });
 
@@ -420,7 +394,7 @@ await describe('calculateChineseRatio [镜像：content.js 内联于 detectPageL
     await it('空文本返回 0', () => { assert.equal(calculateChineseRatio(''), 0); assert.equal(calculateChineseRatio(null), 0); });
 });
 
-await describe('shouldAutoTranslate [镜像：content.js 内联于 checkAutoTranslate 未导出]', async () => {
+await describe('shouldAutoTranslate [真源码 content.js]', async () => {
     await it('网站偏好 never 始终不翻译', () => {
         assert.equal(shouldAutoTranslate('auto_all', 'never', false, false), false);
         assert.equal(shouldAutoTranslate('manual', 'never', false, false), false);
@@ -446,8 +420,8 @@ await describe('shouldAutoTranslate [镜像：content.js 内联于 checkAutoTran
     });
 });
 
-await describe('isSensitiveHost [真源码 content.js — 第3批隐私黑名单]', async () => {
-    const f = ct.isSensitiveHost;
+await describe('isSensitiveHost [共用站点隐私规则]', async () => {
+    const f = require('../site-policy.js').isSensitiveHost;
     await it('file:// 协议视为敏感', () => assert.equal(f('', 'file:'), true));
     await it('localhost / 本机 / 环回视为敏感', () => {
         assert.equal(f('localhost', 'http:'), true);
@@ -578,6 +552,10 @@ await describe('popup 与 background 语言/引擎选项一致性 [静态解析 
 // ===== 运行 + 输出 =====
 main().then(() => require('./translation-regressions')(it))
     .then(() => require('./engine-regressions')(it))
+    .then(() => require('./provider-regressions')(it))
+    .then(() => require('./backup-regressions')(it))
+    .then(() => require('./session-regressions')(it))
+    .then(() => require('./site-regressions')(it))
     .then(() => require('./reading-regressions')(it))
     .then(() => require('./popup-engine-regressions')(it)).then(() => {
     console.log('\n' + '='.repeat(50));

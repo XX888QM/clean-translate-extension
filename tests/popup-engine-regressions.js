@@ -21,7 +21,7 @@ module.exports = async function runPopupEngineRegressions(it) {
         const runtime = {
             id: 'test', onMessage: { addListener() {} },
             sendMessage(message, callback) {
-                if (['TEST_ENGINE_CONNECTION', 'ADD_GLOSSARY_ITEM', 'DELETE_GLOSSARY_ITEM'].includes(message.type)) requests.push({ message, callback });
+                if (['TEST_ENGINE_CONNECTION', 'TEST_BACKUP_CONNECTION', 'ADD_GLOSSARY_ITEM', 'DELETE_GLOSSARY_ITEM'].includes(message.type)) requests.push({ message, callback });
                 else callback({ success: true, count: 0 });
             },
         };
@@ -96,7 +96,7 @@ module.exports = async function runPopupEngineRegressions(it) {
         const p = setup();
         for (const code of [401, 403, 429, 503]) {
             p.click('engineTestBtn');
-            p.requests.at(-1).callback({ success: false, engine: 'openai', message: `HTTP ${code}: saved-key private-body` });
+            p.requests.at(-1).callback({ success: false, engine: p.element('engineSelect').value, statusCode: code, message: `HTTP ${code}: saved-key private-body` });
             const text = p.element('engineTestStatus').textContent;
             assert.match(text, new RegExp(String(code)));
             assert.doesNotMatch(text, /saved-key|private-body|额度不足/);
@@ -105,6 +105,48 @@ module.exports = async function runPopupEngineRegressions(it) {
         p.click('engineTestBtn');
         assert.match(p.element('engineTestStatus').textContent, /连接失败/);
         assert.equal(p.element('engineTestBtn').disabled, false);
+    });
+    await it('检测主备连接按服务去重，乱序回包独立显示，失败不能冒充成功', () => {
+        const p = setup('google_free');
+        p.click('checkRoutesBtn');
+        p.click('checkRoutesBtn');
+        p.click('engineTestBtn');
+        assert.deepEqual(JSON.parse(JSON.stringify(p.requests.map(r => r.message))), [
+            { type: 'TEST_ENGINE_CONNECTION', engine: 'google_free' }, { type: 'TEST_BACKUP_CONNECTION' }
+        ]);
+        p.requests[1].callback({ success: true, engine: 'mymemory' });
+        assert.equal(p.element('engineTestBtn').disabled, true);
+        assert.match(p.element('engineTestStatus').textContent, /MyMemory：连接成功/);
+        p.requests[0].callback({ success: false, engine: 'google_free', failureCode: 'limited',
+            statusCode: 429, message: 'HTTP 402 private-body' });
+        const text = p.element('engineTestStatus').textContent;
+        assert.match(text, /Google 免费：请求受限.*429/);
+        assert.match(text, /MyMemory：连接成功/);
+        assert.doesNotMatch(text, /402|private-body/);
+        assert.equal(p.element('engineTestBtn').disabled, false);
+        assert.equal(p.element('checkRoutesBtn').disabled, false);
+    });
+    await it('联合测试仅测试已保存的当前引擎及两条免费线路，修改输入后晚到结果失效', () => {
+        const p = setup('deepl');
+        p.click('checkRoutesBtn');
+        assert.deepEqual(p.requests.map(r => r.message.engine), ['deepl', 'google_free', undefined]);
+        assert.doesNotMatch(JSON.stringify(p.requests), /deepl-key/);
+        p.element('apiKeyInput').value = 'changed';
+        p.element('apiKeyInput').listeners.input();
+        for (const r of p.requests) r.callback({ success: true, engine: r.message.engine || 'mymemory' });
+        assert.match(p.element('engineTestStatus').textContent, /先保存/);
+        p.click('checkRoutesBtn');
+        assert.equal(p.requests.length, 3);
+    });
+    await it('连接异常只按标准分类提示，不从任意正文提取状态码', () => {
+        const p = setup('google_free');
+        for (const [failureCode, expected] of [['timeout', '超时'], ['network', '网络'], ['unavailable', '服务暂不可用']]) {
+            p.click('engineTestBtn');
+            p.requests.at(-1).callback({ success: false, engine: 'google_free', failureCode, message: 'HTTP 401 private-body' });
+            const message = p.element('engineTestStatus').textContent;
+            assert.ok(message.includes(expected));
+            assert.doesNotMatch(message, /401|private-body/);
+        }
     });
     await it('百度 APP ID 未保存时也不发请求', () => {
         const p = setup('baidu');

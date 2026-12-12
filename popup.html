@@ -357,12 +357,12 @@
     }
 
     .site-pref-status.auto {
-      color: #188038;
+      color: #137333;
       background: #e6f4ea;
     }
 
     .site-pref-status.never {
-      color: #d93025;
+      color: #b3261e;
       background: #fce8e6;
     }
 
@@ -386,13 +386,72 @@
     }
 
     .site-pref-btn.active {
-      background: #1a73e8;
+      background: #1967d2;
       color: white;
     }
 
     .site-pref-btn:disabled {
       opacity: 0.5;
       cursor: not-allowed;
+    }
+
+    .site-prefs-details {
+      font-size: 12px;
+      color: #202124;
+    }
+
+    .site-prefs-details summary {
+      padding: 5px 0;
+      cursor: pointer;
+    }
+
+    .site-prefs-details summary:focus-visible,
+    .site-pref-btn:focus-visible {
+      outline: 2px solid #1a73e8;
+      outline-offset: 2px;
+    }
+
+    .site-prefs-list {
+      max-height: 180px;
+      overflow-y: auto;
+      margin: 0;
+      padding: 0 4px;
+      list-style: none;
+    }
+
+    .site-prefs-item {
+      padding: 8px 0;
+      border-top: 1px solid #dadce0;
+    }
+
+    .site-prefs-item .site-pref-info {
+      gap: 8px;
+    }
+
+    .site-prefs-domain {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .site-prefs-item .site-pref-status {
+      flex-shrink: 0;
+    }
+
+    .site-prefs-note {
+      margin: 5px 0 2px;
+      color: #5f6368;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .site-prefs-note.error {
+      color: #b3261e;
+    }
+
+    .site-prefs-note:empty {
+      display: none;
     }
 
     .mode-hint {
@@ -480,8 +539,33 @@
       margin-top: 6px;
     }
 
+    .engine-checks button {
+      flex: 1;
+      min-height: 30px;
+      font-size: 12px;
+    }
+
+    .engine-checks button:disabled {
+      cursor: wait;
+      opacity: .75;
+    }
+
+    #engineTestStatus {
+      color: #5f6368;
+      white-space: pre-line;
+      line-height: 1.55;
+      font-size: 12px;
+    }
+
+    #engineTestStatus:empty { display: none; }
+    .status.error, #engineTestStatus.error { color: #b3261e; }
+    .status.success, #engineTestStatus.success { color: #137333; }
+
     /* 功能 10：深色模式 */
     @media (prefers-color-scheme: dark) {
+      #engineTestStatus { color: #bdc1c6; }
+      .status.error, #engineTestStatus.error { color: #f28b82; }
+      .status.success, #engineTestStatus.success { color: #81c995; }
       body {
         background-color: #292a2d;
         color: #e8eaed;
@@ -646,7 +730,7 @@
 
       .site-pref-btn {
         background: #3c4043;
-        color: #9aa0a6;
+        color: #bdc1c6;
       }
 
       .site-pref-btn:hover {
@@ -661,6 +745,27 @@
 
       .site-pref-label {
         color: #e8eaed;
+      }
+
+      .site-prefs-details {
+        color: #e8eaed;
+      }
+
+      .site-prefs-details summary:focus-visible,
+      .site-pref-btn:focus-visible {
+        outline-color: #8ab4f8;
+      }
+
+      .site-prefs-item {
+        border-color: #3c4043;
+      }
+
+      .site-prefs-note {
+        color: #bdc1c6;
+      }
+
+      .site-prefs-note.error {
+        color: #f28b82;
       }
     }
   </style>
@@ -737,10 +842,12 @@
       </div>
       <div class="api-key-hint" id="apiKeyHint"></div>
     </div>
-    <div class="api-key-row">
+    <div class="api-key-row engine-checks">
       <button id="engineTestBtn" class="api-key-save-btn" type="button" aria-describedby="engineTestStatus">测试连接</button>
-      <span id="engineTestStatus" class="api-key-hint" role="status" aria-live="polite"></span>
+      <button id="checkRoutesBtn" class="site-pref-btn" type="button" aria-describedby="engineTestStatus"
+        title="用 Hello 分别测试当前引擎、Google 免费和 MyMemory，相同服务只测试一次">检测主备连接</button>
     </div>
+    <div id="engineTestStatus" class="api-key-hint" role="status" aria-live="polite"></div>
   </div>
 
   <div class="settings">
@@ -758,14 +865,20 @@
     <div class="site-pref-row" style="margin-top: 10px;">
       <div class="site-pref-info">
         <span class="site-pref-label">当前网站</span>
-        <span id="sitePreferenceStatus" class="site-pref-status">跟随全局</span>
+        <span id="sitePreferenceStatus" class="site-pref-status">当前页面不可设置</span>
       </div>
       <div class="site-pref-actions">
-        <button id="sitePrefAutoBtn" class="site-pref-btn" title="始终自动翻译此网站">自动</button>
-        <button id="sitePrefNeverBtn" class="site-pref-btn" title="永远不翻译此网站">从不</button>
-        <button id="sitePrefClearBtn" class="site-pref-btn" title="清除偏好，跟随全局设置">清除</button>
+        <button id="sitePrefAutoBtn" class="site-pref-btn" type="button" title="始终自动翻译此网站" aria-pressed="false" disabled>自动</button>
+        <button id="sitePrefNeverBtn" class="site-pref-btn" type="button" title="禁止此网站自动翻译和自动划词，仍可手动翻译" aria-pressed="false" disabled>从不</button>
+        <button id="sitePrefClearBtn" class="site-pref-btn" type="button" title="清除偏好，跟随全局设置" disabled>清除</button>
       </div>
     </div>
+    <details class="site-prefs-details" id="sitePrefsDetails">
+      <summary>网站偏好列表</summary>
+      <p id="sitePrefsEmpty" class="site-prefs-note">正在读取网站偏好…</p>
+      <ul id="sitePrefsList" class="site-prefs-list" aria-label="网站偏好"></ul>
+    </details>
+    <p id="sitePrefsNotice" class="site-prefs-note" role="status" aria-live="polite"></p>
     <div class="switch-container" style="margin-top: 12px;">
       <span>双语对照模式</span>
       <label class="switch">
@@ -836,6 +949,7 @@
     快捷键: Alt+T 翻译 | Alt+R 还原 <a id="shortcutsEdit" href="#" title="打开 Chrome 快捷键设置页重新绑定">修改</a>
   </div>
 
+  <script src="site-policy.js"></script>
   <script src="popup.js"></script>
 </body>
 

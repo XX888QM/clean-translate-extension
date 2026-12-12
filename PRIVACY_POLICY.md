@@ -1,6 +1,6 @@
 # Privacy Policy for YX Clean Translator / YX 纯净网页翻译隐私政策
 
-**Last updated / 最后更新日期:** November 8, 2026
+**Last updated / 最后更新日期:** December 12, 2026
 
 ---
 
@@ -24,7 +24,7 @@ To provide translation functionality, **text content from the webpages you trans
 
 | Engine | Endpoint | When data is sent |
 |---|---|---|
-| **Google Translate (Free)** *(default engine)* | `translate.googleapis.com` | When selected; also used for non-Google selection comparison and as fallback when another engine fails |
+| **Google Translate (Free)** *(default engine)* | `translate.googleapis.com` | When selected, for comparison with another engine, as a fallback, or when you run the combined connection test |
 | **Google Cloud Translation** | `translation.googleapis.com` | Only if you provide a Google Cloud API key and select this engine |
 | **DeepL** | `api-free.deepl.com` / `api.deepl.com` | Only if you provide a DeepL API key and select this engine |
 | **Baidu Translate** | `fanyi-api.baidu.com` | Only if you provide a Baidu AppID + key and select this engine |
@@ -33,19 +33,21 @@ To provide translation functionality, **text content from the webpages you trans
 | **DeepSeek** | `api.deepseek.com` | Only if you provide a DeepSeek API key and select this engine |
 | **MiniMax** | `api.minimax.chat` | Only if you provide a MiniMax API key and select this engine |
 | **Zhipu GLM** | `open.bigmodel.cn` | Only if you provide a GLM API key and select this engine |
-| **MyMemory** *(fallback)* | `api.mymemory.translated.net` | Used only when Google Free translation fails, including after another engine has fallen back to Google Free |
+| **MyMemory** *(fallback)* | `api.mymemory.translated.net` | When Google Free translation fails or is rate-limited, or when you run the combined connection test |
 
-When a non-Google engine is selected, selection comparison sends the selected text to both that engine and Google Translate (Free). If a selected non-Google engine fails, page text is retried with Google Translate (Free); if Google Free then fails, individual text may be sent to MyMemory. API keys are never forwarded to fallback services.
+When you select an engine other than Google Translate (Free), selection comparison sends the selected text to both services. If your chosen engine fails, the extension may retry page text with Google Translate (Free). If Google Translate (Free) fails or is rate-limited, page text or selected text may go to MyMemory in segments of up to 500 UTF-8 bytes each. The extension never forwards API keys to fallback services.
 
 What is sent to the selected engine:
 
 *   The **translatable page text, page title, and supported label or hint attributes** of pages you choose to translate (or pages auto-translated according to your settings).
 *   Your **API key** for the selected engine (sent to that engine only, transmitted over HTTPS).
-*   No cookies or personal identifiers.
+*   The extension does not attach the website's cookies or your account identifier. The text itself may contain personal information.
 
 Text typed into `<input>` / `<textarea>` controls and editable text inside `contenteditable` elements is excluded from translation requests. Labels or hint attributes on otherwise supported elements may still be translated. You should remain cautious on pages that display sensitive information as ordinary page text (e.g., personal data or financial details); sites recognized as sensitive by the extension are not auto-translated, and you can set any site to "never" in site preferences.
 
-The engine connection test sends the fixed word `Hello` using the saved configuration, without fallback services or translation-cache writes. Paragraph refinement sends the selected paragraph's original text to the AI engine you explicitly choose; it previews results before you confirm replacing page text and does not use fallback services. Saving a correction as a glossary entry requires explicit confirmation and uses Chrome Sync as described below.
+The single connection test sends only the word `Hello` to the selected engine. The combined test checks the selected engine, Google Translate (Free) and MyMemory separately, without duplicating a service. Both tests use the same fixed word, send no webpage text and do not write to the translation cache. Only the selected engine receives its own saved credentials if required. MyMemory receives no credentials.
+
+Paragraph refinement sends the selected paragraph's original text to the AI engine you explicitly choose; it previews results before you confirm replacing page text and does not use fallback services. Saving a correction as a glossary entry requires explicit confirmation and uses Chrome Sync as described below.
 
 Each third-party service has its own privacy policy that governs how they process the data you send through this extension. Please consult their respective policies:
 
@@ -61,8 +63,8 @@ Each third-party service has its own privacy policy that governs how they proces
 
 ### 3. Local Data Storage
 
-*   **`chrome.storage.local`** stores: translation mode, target language, selected engine, API keys, site preferences (domain plus `auto` / `never` choice), and migrated legacy settings. This data stays on your device.
-*   **IndexedDB (`yx-translate-cache`)** stores translation results to reduce repeated API calls. Cached entries older than 30 days or exceeding a total size of approximately 50 MB are automatically purged.
+*   **`chrome.storage.local`** stores: translation mode, target language, selected engine, API keys, site preferences (domain plus `auto` / `never` choice), the local cache reset counter, and migrated legacy settings. This data stays on your device.
+*   **IndexedDB (`yx-translate-cache`)** stores source text fragments, target language, engine, translations and last access times to reduce repeat requests. Entries unused for 30 days and the oldest entries above a combined size of about 50 MB are removed during cleanup. Clearing the cache also invalidates cached results in open tabs. If you export the cache, the downloaded JSON file contains original text and translations. Clearing the cache does not delete files you exported.
 *   **`chrome.storage.sync`** is used for **user-defined glossary entries only** (`user_glossary`). Because this uses Chrome Sync, those glossary entries will be synchronized to your Google account if you are signed in to Chrome with sync enabled, and may be transmitted to and stored on Google's servers as part of Chrome Sync. If you do not want your custom glossary synced, sign out of Chrome Sync or disable the "Extensions" category in Chrome Sync settings. **No API keys or browsing data are stored in `chrome.storage.sync`.**
 
 ### 4. Permissions
@@ -73,7 +75,7 @@ Our extension requests the following permissions:
 *   **`storage`**: Save your preferences, API keys, glossary, and translation cache.
 *   **`contextMenus`**: Add "Translate Selection" and "Translate Page" entries to the right-click menu.
 *   **`alarms`**: Run a daily background task that cleans up expired cache entries.
-*   **`<all_urls>` content script**: The script runs on matching webpages to read local settings and decide whether translation is enabled. In the default manual mode, or when a site is set to "never", page text is not sent. If you explicitly enable automatic translation globally or for a site, visible translatable text may be sent automatically.
+*   **`<all_urls>` content script**: The script runs on matching webpages to read local settings and decide whether translation is enabled. By default, opening a page does not start a full-page translation. Automatic selection translation is a separate setting, enabled by default. Selecting eligible text with the mouse can send it to the services listed in Section 2. When you start a page translation or enable automatic page translation, new or updated content on that page can also be translated until you restore the original. On sensitive sites and sites marked "never", the extension disables automatic page, selection and dynamic translation. You can still explicitly request a one-time translation of the page or a selection outside an editor.
 
 ### 5. Limited Use
 
@@ -109,7 +111,7 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 
 | 引擎 | 接口域名 | 何时发送数据 |
 |---|---|---|
-| **Google 翻译（免费版）**（默认引擎） | `translate.googleapis.com` | 选中时使用；非 Google 引擎划词对比时同时使用；其他引擎失败时作为回退 |
+| **Google 翻译（免费版）**（默认引擎） | `translate.googleapis.com` | 选中时使用，也用于划词对比、翻译回退和您主动发起的主备连接检测 |
 | **Google Cloud 翻译** | `translation.googleapis.com` | 仅在您提供 Google Cloud API 密钥并选择此引擎时 |
 | **DeepL** | `api-free.deepl.com` / `api.deepl.com` | 仅在您提供 DeepL API 密钥并选择此引擎时 |
 | **百度翻译** | `fanyi-api.baidu.com` | 仅在您提供百度 AppID 与密钥并选择此引擎时 |
@@ -118,19 +120,21 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 | **DeepSeek** | `api.deepseek.com` | 仅在您提供 DeepSeek API 密钥并选择此引擎时 |
 | **MiniMax** | `api.minimax.chat` | 仅在您提供 MiniMax API 密钥并选择此引擎时 |
 | **智谱 GLM** | `open.bigmodel.cn` | 仅在您提供 GLM API 密钥并选择此引擎时 |
-| **MyMemory**（备选） | `api.mymemory.translated.net` | 仅在 Google 免费翻译失败时使用，包括其他引擎先回退到 Google 后仍失败的情况 |
+| **MyMemory**（备选） | `api.mymemory.translated.net` | Google 免费翻译失败或受限时使用，也用于您主动发起的主备连接检测 |
 
-选择非 Google 引擎时，划词对比会把所选文本同时发送给该引擎与 Google 免费翻译。所选非 Google 引擎失败后，页面文本会回退给 Google 免费翻译；Google 免费翻译仍失败时，单条文本可能继续发送给 MyMemory。API 密钥不会转发给任何回退服务。
+选择 Google 免费翻译以外的引擎时，划词对比会把所选文本同时发送给该引擎与 Google 免费翻译。所选引擎失败后，扩展可能将网页文本交给 Google 免费翻译重试。Google 免费翻译失败或受限时，网页或划词文本可能分段发送给 MyMemory，每段最多 500 个 UTF-8 字节。扩展不会向备用服务转发 API 密钥。
 
 发送给所选引擎的内容：
 
 *   您选择翻译的页面上的**可翻译文本、页面标题及受支持的标签或提示属性**（或根据您的设置被自动翻译的页面）。
 *   所选引擎对应的 **API 密钥**（仅发送给该引擎，全程 HTTPS 传输）。
-*   不附带 Cookie 或任何个人标识符。
+*   扩展不会额外附加原网站的 Cookie 或您的账号标识。待翻译的文字本身可能含有个人信息。
 
 用户在 `<input>` / `<textarea>` 中输入的内容，以及 `contenteditable` 元素内的可编辑文本**不会**进入翻译请求；其他受支持元素的标签或提示属性仍可能被翻译。对于以普通页面文本形式显示的敏感信息（例如个人资料、财务数据等），您仍应谨慎；被扩展识别为敏感的站点不会自动翻译，也可通过“网站偏好”将任意站点设为“从不翻译”。
 
-「测试连接」只使用已保存配置发送固定短词 `Hello`，不使用备用服务、不写翻译缓存。「精译本段」会将该段原文发送至您明确选择的 AI 引擎，先预览、确认后才替换网页，不使用备用服务。将纠错保存为术语需要明确确认，并按下文说明使用 Chrome 同步存储。
+「测试连接」只检测所选引擎。「检测主备连接」分别检测所选引擎、Google 免费翻译和 MyMemory，相同服务只检测一次。两种检测都使用固定短词 `Hello`，不发送网页内容，也不写入翻译缓存。只有需要凭证的所选引擎会收到它自己的已保存凭证，MyMemory 不会收到任何凭证。
+
+「精译本段」会将该段原文发送至您明确选择的 AI 引擎，先预览、确认后才替换网页，不使用备用服务。将纠错保存为术语需要明确确认，并按下文说明使用 Chrome 同步存储。
 
 各第三方服务有各自的隐私政策，您发送的数据由其自行处理，请分别参考：
 
@@ -146,8 +150,8 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 
 ### 3. 本地数据存储
 
-*   **`chrome.storage.local`**：存储翻译模式、目标语言、所选引擎、API 密钥、网站偏好（域名及 `自动` / `从不` 选项）以及旧版兼容设置。数据仅保留在您的设备本地。
-*   **IndexedDB（`yx-translate-cache`）**：存储翻译结果以减少重复 API 调用。**超过 30 天未访问的条目或总体积超过约 50 MB 的条目会自动清理。**
+*   **`chrome.storage.local`**：存储翻译模式、目标语言、所选引擎、API 密钥、网站偏好（域名及 `自动` / `从不` 选项）、缓存清除次数以及旧版兼容设置。数据仅保留在您的设备本地。
+*   **IndexedDB（`yx-translate-cache`）**：存储原文片段、目标语言、引擎、译文和最近访问时间，减少重复请求。清理时移除超过 30 天未访问的条目，总体积超过约 50 MB 时优先移除最久未访问的条目。清除缓存也会让已打开标签页的旧缓存失效。手动导出的 JSON 文件含有原文和译文，清除缓存不会删除已经导出的文件。
 *   **`chrome.storage.sync`** **仅**用于您自定义的术语表（`user_glossary`）。由于该 API 会通过 Chrome Sync 同步，如果您当前已登录 Chrome 并开启了同步功能，您自定义的术语条目会被同步到您的 Google 账号，并可能作为 Chrome Sync 数据被传输并存储在 Google 服务器上。如果您不希望同步术语表，请退出 Chrome Sync 或在 Chrome 同步设置中关闭"扩展程序"分类。**API 密钥和浏览数据不会写入 `chrome.storage.sync`。**
 
 ### 4. 权限说明
@@ -158,7 +162,7 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 *   **`storage`**：保存偏好、API 密钥、术语表与翻译缓存。
 *   **`contextMenus`**：在右键菜单中添加"翻译选中文本"与"翻译整个页面"选项。
 *   **`alarms`**：每天后台执行一次过期缓存清理任务。
-*   **`<all_urls>` 内容脚本**：脚本会在匹配网页上读取本地设置并判断是否启用翻译。默认手动模式或网站设为“从不翻译”时，不会发送页面文本；若您明确开启全局或单站自动翻译，可见且符合条件的文本可能被自动发送。
+*   **`<all_urls>` 内容脚本**：脚本会在匹配网页上读取本地设置并判断是否启用翻译。默认打开页面时不会自动翻译整页。划词翻译有独立开关，默认开启，在普通网页用鼠标选中符合条件的文字时，选中文字可能发送给第 2 节所列服务。您手动翻译整页或开启自动翻译后，在还原前，页面新出现或更新的可翻译内容也可能被翻译。在敏感站点和设为“从不”的网站，整页、划词及动态内容的自动翻译均停用。您仍可明确发起一次整页翻译，或通过右键菜单翻译编辑区外的选中文字。
 
 ### 5. 有限使用
 
