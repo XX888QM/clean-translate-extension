@@ -103,6 +103,11 @@ async function cacheGetAll() {
     });
 }
 
+function translationCacheKey(text, targetLang, engine) {
+    const version = /[\r\n\u2028\u2029]/.test(text) ? 3 : 2;
+    return JSON.stringify([version, targetLang, engine, text]);
+}
+
 // 正常翻译只读取本页缺失的键；全库遍历仅用于弹窗导出。
 async function cacheGetBatch(request) {
     const { texts } = validateTranslationTexts(request.texts);
@@ -117,8 +122,7 @@ async function cacheGetBatch(request) {
         const results = Object.create(null);
         const cutoff = Date.now() - CACHE_TTL_MS;
         for (const text of new Set(texts)) {
-            const version = /[\r\n\u2028\u2029]/.test(text) ? 3 : 2;
-            const key = JSON.stringify([version, request.targetLang, request.engine, text]);
+            const key = translationCacheKey(text, request.targetLang, request.engine);
             const read = store.get(key);
             read.onsuccess = () => {
                 const raw = read.result;
@@ -131,22 +135,38 @@ async function cacheGetBatch(request) {
     });
 }
 
-async function cachePutBatch(entries) {
-    if (!entries || Object.keys(entries).length === 0) return;
+function validCacheImportKey(key) {
+    try {
+        const [, targetLang, engine, text] = JSON.parse(key);
+        return ALLOWED_TARGET_LANGS.has(targetLang) && ALLOWED_ENGINES.has(engine) &&
+            typeof text === 'string' && text.length > 0 && text.length <= MAX_TRANSLATION_TEXT_CHARS &&
+            text === text.trim() &&
+            key === translationCacheKey(text, targetLang, engine);
+    } catch {
+        return false;
+    }
+}
+
+async function cachePutBatch(entries, importing = false) {
+    if (importing && (!entries || typeof entries !== 'object' || Array.isArray(entries))) {
+        throw new Error('无效的缓存文件格式');
+    }
+    const total = entries ? Object.keys(entries).length : 0;
+    if (!total) return { written: 0, skipped: 0 };
     const db = await openCacheDB();
     const now = Date.now();
     return new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, 'readwrite');
         const store = tx.objectStore(IDB_STORE);
-        for (const [key, value] of Object.entries(entries)) {
+        let written = 0;
+        for (const [key, raw] of Object.entries(entries)) {
+            const value = unwrapCacheValue(raw);
+            if (value === null || (importing && (!value.trim() || !validCacheImportKey(key)))) continue;
             // 写时同时记录 lastAccess
-            if (typeof value === 'string') {
-                store.put({ v: value, t: now }, key);
-            } else if (value && typeof value === 'object' && typeof value.v === 'string') {
-                store.put({ v: value.v, t: now }, key);
-            }
+            store.put({ v: value, t: now }, key);
+            written++;
         }
-        tx.oncomplete = () => resolve();
+        tx.oncomplete = () => resolve({ written, skipped: total - written });
         tx.onabort = () => reject(tx.error || new Error('缓存操作已中断'));
     });
 }
@@ -459,14 +479,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
     queueCacheOperation(async () => {
       if (sender.tab && request.generation !== await currentCacheGeneration()) return false;
-      await cachePutBatch(request.entries);
-      return true;
+      return cachePutBatch(request.entries, !sender.tab);
     })
       .then(saved => {
         if (!saved) return sendResponse({ success: false, error: '缓存已清除' });
         // 写入后排一次 debounced cleanup，让 50MB 硬上限尽快生效
-        scheduleCleanupAfterPut();
-        sendResponse({ success: true });
+        if (saved.written) scheduleCleanupAfterPut();
+        sendResponse(sender.tab ? { success: true } : { success: saved.written > 0, ...saved });
       })
       .catch(e => sendResponse({ success: false, error: e.message }));
     return true;

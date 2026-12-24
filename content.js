@@ -826,7 +826,7 @@ function isPrivateSelectionTarget(element) {
     return element?.isContentEditable || element?.closest?.(EDITABLE_SELECTOR + ', [data-yx-ui]');
 }
 
-function readPageSelection() {
+function readPageSelection(requestedText) {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount !== 1 || selection.isCollapsed ||
         isPrivateSelectionTarget(document.activeElement)) return null;
@@ -840,7 +840,10 @@ function readPageSelection() {
         }
     }
     const text = selection.toString().trim();
-    if (text.length < 2 || text.length > 500) return null;
+    if (text.length < 2 || text.length > 500) {
+        if (text && text === requestedText) showToast('请选中 2–500 个字符再翻译', 'error');
+        return null;
+    }
     return { text, range };
 }
 
@@ -1454,13 +1457,14 @@ function restoreOriginal(silent = false) {
 }
 
 async function performTranslation(root = document.body, isDynamic = false, force = false, automatic = false) {
+    const ownsPageLock = root === document.body;
     // 防止并发执行（但允许子树翻译）
-    if (isTranslating && root === document.body) {
+    if (isTranslating && ownsPageLock) {
         console.log('YX翻译: 翻译正在进行中，跳过重复请求');
         return { cancelled: true };
     }
 
-    if (root === document.body) {
+    if (ownsPageLock) {
         isTranslating = true;
     }
 
@@ -1468,9 +1472,14 @@ async function performTranslation(root = document.body, isDynamic = false, force
     const touchedKeys = new Set();
     const generation = translationGeneration;
     try {
-        return await _doTranslation(root, touchedKeys, isDynamic, force, automatic);
+        const result = await _doTranslation(root, touchedKeys, isDynamic, force, automatic);
+        if (ownsPageLock && generation === translationGeneration && root !== document.body && !result.cancelled) {
+            stopDynamicTranslation();
+            return { failed: 1, completed: 0, failureReason: '网页内容已更新，请重试' };
+        }
+        return result;
     } finally {
-        if (root === document.body && generation === translationGeneration) {
+        if (ownsPageLock && generation === translationGeneration) {
             isTranslating = false;
         }
         // 兜底：异常退出时也要把已收集的 touch keys 发出去（_doTranslation 内已 flush 则此处为空操作）
@@ -1977,7 +1986,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     } else if (request.type === 'TRANSLATE_SELECTION') {
         // 右键菜单触发的选中文本翻译
         const text = typeof request.text === 'string' ? request.text.trim() : '';
-        const selected = readPageSelection();
+        const selected = readPageSelection(text);
         if (selected && selected.text === text) {
             const rect = selected.range.getBoundingClientRect();
             showSelectionPopup(text, rect.left + window.scrollX, rect.bottom + window.scrollY);

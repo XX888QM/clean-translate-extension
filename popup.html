@@ -59,7 +59,7 @@
 
     .secondary-btn {
       background-color: #e8f0fe;
-      color: #1a73e8;
+      color: #185abc;
     }
 
     .secondary-btn:hover {
@@ -264,8 +264,6 @@
     }
 
     .glossary-hint {
-      font-size: 11px;
-      color: #9aa0a6;
       margin-bottom: 8px;
       line-height: 1.5;
     }
@@ -326,7 +324,7 @@
 
     .glossary-item .del-btn {
       cursor: pointer;
-      color: #d93025;
+      color: #b3261e;
       font-size: 12px;
       padding: 0 4px;
       background: none;
@@ -454,9 +452,15 @@
       display: none;
     }
 
-    .mode-hint {
-      font-size: 11px;
-      color: #9aa0a6;
+    .mode-hint,
+    .api-key-hint,
+    .glossary-hint {
+      font-size: 12px;
+      color: #5f6368;
+    }
+
+    .mode-hint,
+    .api-key-hint {
       margin-top: 6px;
       line-height: 1.5;
     }
@@ -522,6 +526,10 @@
       text-align: right;
     }
 
+    input::placeholder {
+      color: #5f6368;
+    }
+
     .api-key-input {
       flex: 1;
       padding: 6px 8px;
@@ -545,12 +553,6 @@
       background-color: #1557b0;
     }
 
-    .api-key-hint {
-      font-size: 11px;
-      color: #9aa0a6;
-      margin-top: 6px;
-    }
-
     .engine-checks button {
       flex: 1;
       min-height: 30px;
@@ -563,20 +565,17 @@
     }
 
     #engineTestStatus {
-      color: #5f6368;
       white-space: pre-line;
       line-height: 1.55;
-      font-size: 12px;
     }
 
     #engineTestStatus:empty { display: none; }
-    .status.error, #engineTestStatus.error { color: #b3261e; }
+    .status.error, .api-key-hint.error { color: #b3261e; }
     .status.success, #engineTestStatus.success { color: #137333; }
 
     /* 功能 10：深色模式 */
     @media (prefers-color-scheme: dark) {
-      #engineTestStatus { color: #bdc1c6; }
-      .status.error, #engineTestStatus.error { color: #f28b82; }
+      .status.error, .api-key-hint.error, .glossary-item .del-btn { color: #f28b82; }
       .status.success, #engineTestStatus.success { color: #81c995; }
       body {
         background-color: #292a2d;
@@ -640,7 +639,7 @@
       .clear-cache-btn,
       .cache-action-btn {
         background-color: #3c4043;
-        color: #9aa0a6;
+        color: #bdc1c6;
       }
 
       .clear-cache-btn:hover,
@@ -657,6 +656,10 @@
       .glossary-section,
       .shortcuts-hint {
         border-top-color: #3c4043;
+      }
+
+      input::placeholder {
+        color: #bdc1c6;
       }
 
       .api-key-input {
@@ -678,8 +681,10 @@
         background-color: #aecbfa;
       }
 
-      .api-key-hint {
-        color: #5f6368;
+      .api-key-hint,
+      .glossary-hint,
+      .mode-hint {
+        color: #bdc1c6;
       }
 
       .glossary-input-row input {
@@ -694,10 +699,6 @@
 
       .glossary-list {
         color: #9aa0a6;
-      }
-
-      .glossary-hint {
-        color: #5f6368;
       }
 
       .glossary-input-label {
@@ -717,16 +718,12 @@
         color: #8ab4f8;
       }
 
-      .mode-hint {
-        color: #5f6368;
-      }
-
       .site-pref-info {
         color: #e8eaed;
       }
 
       .site-pref-status {
-        color: #9aa0a6;
+        color: #bdc1c6;
         background: #3c4043;
       }
 
@@ -866,13 +863,13 @@
     <!-- 翻译模式选择 -->
     <div class="lang-row">
       <span>翻译模式</span>
-      <select id="translateModeSelect" class="lang-select" aria-label="翻译模式">
+      <select id="translateModeSelect" class="lang-select" aria-label="翻译模式" aria-describedby="whitelistHint">
         <option value="auto_all">自动翻译所有外语</option>
         <option value="whitelist">仅翻译标「自动」的网站</option>
-        <option value="manual">全部手动</option>
+        <option value="manual">默认手动</option>
       </select>
     </div>
-    <div class="mode-hint" id="whitelistHint" style="display:none;">在下方「当前网站」点「自动」，即可把网站加入自动翻译名单</div>
+    <div class="mode-hint" id="whitelistHint" role="status" hidden></div>
     <!-- 当前网站偏好 -->
     <div class="site-pref-row" style="margin-top: 10px;">
       <div class="site-pref-info">
@@ -927,6 +924,7 @@
       <button id="importCacheBtnTrigger" class="cache-action-btn">导入</button>
     </div>
     <input type="file" id="importCacheFile" accept=".json">
+    <p id="cacheImportStatus" class="site-prefs-note" role="status" aria-live="polite"></p>
   </div>
 
   <!-- 用户术语管理 -->

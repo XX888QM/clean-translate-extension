@@ -4,7 +4,7 @@
 
 # YX 纯净网页翻译 · YX Clean Translator
 
-[中文](#中文) · [English](#english) · [Chrome Web Store](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) · [下载 ZIP / Download ZIP · v1.5.8](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.8/YX-Clean-Translator-v1.5.8.zip) · [MIT](LICENSE)
+[中文](#中文) · [English](#english) · [Chrome Web Store](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) · [下载 ZIP / Download ZIP · v1.5.9](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.9/YX-Clean-Translator-v1.5.9.zip) · [MIT](LICENSE)
 
 ## 中文
 
@@ -13,7 +13,7 @@
 ### 安装
 
 - **商店安装**　打开 [Chrome 应用商店](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm)，点击「添加至 Chrome」。适合需要自动更新的用户。
-- **手动安装**　下载 [v1.5.8 扩展包](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.8/YX-Clean-Translator-v1.5.8.zip)，可在[发布页](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.8)核对校验值。解压后打开 `chrome://extensions/`，启用「开发者模式」，点击「加载已解压的扩展程序」，选择**直接包含 `manifest.json` 的文件夹**。保留这个文件夹，手动安装的版本需要自行更新。
+- **手动安装**　下载 [v1.5.9 扩展包](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.9/YX-Clean-Translator-v1.5.9.zip)，可在[发布页](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.9)核对校验值。解压后打开 `chrome://extensions/`，启用「开发者模式」，点击「加载已解压的扩展程序」，选择**直接包含 `manifest.json` 的文件夹**。保留这个文件夹，手动安装的版本需要自行更新。
 
 需要 Chrome 102 或更高版本。主分支可能包含商店版尚未发布的改动。
 
@@ -23,10 +23,12 @@
 | --- | --- |
 | 翻译当前页 | 点击「翻译当前页面」或按 `Alt+T`。按 `Alt+R` 还原原文。快捷键冲突时，点击弹窗底部的「修改」。 |
 | 对照阅读 | 开启「双语对照模式」。已有译文会立即重排，无需重新请求。悬停在译文上也能查看原文。 |
-| 只翻译一句 | 选中文字，或右键选择「翻译选中文本」。可以复制译文，也可以对比所选引擎和 Google 免费翻译的结果。 |
+| 只翻译一句 | 选中 2–500 个字符，或选中后右键点击「翻译选中文本」。可以复制译文，也可以对比所选引擎和 Google 免费翻译的结果。 |
 | 只让部分网站自动翻译 | 将模式设为 **仅翻译标「自动」的网站**，在目标网站点击「自动」。在「网站偏好列表」中修改或清除记录。 |
 | 精译一段文字 | 先在弹窗中保存语言模型服务的密钥。悬停在译文上，点击「精译本段」，选择该服务，预览后再决定是否替换。 |
 | 修正反复出现的错译 | 在划词结果中点击「纠错并记住术语」。保存后点击「重新翻译」绕过旧缓存。术语校对仅用于中文译文。 |
+
+「默认手动」保留已标为「自动」的网站。要让这些网站也改为手动，请在「网站偏好列表」中清除对应记录。
 
 中文译文使用内置技术术语表校对。除默认的 Google 免费翻译外，还可配置 Google Cloud、DeepL、百度翻译或五种语言模型服务。DeepL 会根据密钥自动选择 Free 或 Pro 接口。
 
@@ -51,7 +53,7 @@ Translate a page, look up a selected sentence, or read the original and translat
 ### Install
 
 - **Chrome Web Store** · Open the [store listing](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) and click **Add to Chrome** for automatic updates.
-- **Manual install** · Download the [v1.5.8 extension ZIP](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.8/YX-Clean-Translator-v1.5.8.zip) and verify its SHA-256 hash on the [release page](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.8). Extract the ZIP, open `chrome://extensions/`, enable **Developer mode**, and click **Load unpacked**. Select the **folder that directly contains `manifest.json`**. Keep that folder in place and update it manually.
+- **Manual install** · Download the [v1.5.9 extension ZIP](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.9/YX-Clean-Translator-v1.5.9.zip) and verify its SHA-256 hash on the [release page](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.9). Extract the ZIP, open `chrome://extensions/`, enable **Developer mode**, and click **Load unpacked**. Select the **folder that directly contains `manifest.json`**. Keep that folder in place and update it manually.
 
 Requires Chrome 102 or later. The main branch may include changes that have yet to reach the store.
 
@@ -63,10 +65,12 @@ The popup uses Chinese labels. The table shows what to click.
 | --- | --- |
 | Translate or restore a page | Click **翻译当前页面** or press `Alt+T`. Press `Alt+R` to restore the original. Click **修改** at the bottom of the popup to change shortcuts. |
 | Read both languages | Turn on **双语对照模式**. Existing translations appear alongside the originals without another request. You can also hover over a translation to see the source. |
-| Translate a sentence | Select text or right-click and choose **翻译选中文本**. Copy the result or compare your chosen engine with Google Translate. |
+| Translate a sentence | Select 2–500 characters. To translate the selection manually, right-click and choose **翻译选中文本**. Copy the result or compare your chosen engine with Google Translate. |
 | Translate only certain sites automatically | Choose **仅翻译标「自动」的网站**, then click **自动** on each site. Manage or clear saved choices under **网站偏好列表**. |
 | Refine one paragraph | Save an API key for a language model service in the popup. Hover over the translation, click **精译本段**, choose that service, and preview the result before applying it. |
 | Fix a recurring mistranslation | Click **纠错并记住术语** in a selection result. Save the correction and click **重新翻译** to bypass cached translations. Glossary corrections apply to Chinese output only. |
+
+**默认手动** (manual by default) preserves automatic translation for sites marked **自动**. Clear those entries under **网站偏好列表** to switch them to manual translation too.
 
 A built-in technical glossary helps correct Chinese translations. Alongside Google Translate (Free), you can configure Google Cloud, DeepL, Baidu Translate, or five language model services. DeepL keys automatically select the Free or Pro endpoint.
 
@@ -86,9 +90,9 @@ Click **重试未完成内容** to retry only the parts that failed. When Google
 
 **开发与测试** · [更新记录 / Changelog](#changelog)
 
-原生 JavaScript 和 Manifest V3，无需构建。克隆后按上面的手动安装步骤加载项目根目录。修改后在扩展管理页点「重新加载」，再刷新测试网页。主分支的弹窗底部有「去 GitHub 查看」链接，商店版和 ZIP 版 1.5.8 尚未包含此入口。
+原生 JavaScript 和 Manifest V3，无需构建。克隆后按上面的手动安装步骤加载项目根目录。修改后在扩展管理页点「重新加载」，再刷新测试网页。从 1.5.9 起，点击弹窗底部的「去 GitHub 查看」即可在新标签页打开项目仓库。
 
-The extension uses plain JavaScript and Manifest V3. No build step is required. Load the cloned directory as an unpacked extension. After editing, reload the extension and refresh the test page. The main branch adds a **去 GitHub 查看** link at the bottom of the popup. The v1.5.8 store and ZIP builds predate this link.
+The extension uses plain JavaScript and Manifest V3. No build step is required. Load the cloned directory as an unpacked extension. After editing, reload the extension and refresh the test page. Starting with v1.5.9, click **去 GitHub 查看** at the bottom of the popup to open the project on GitHub in a new tab.
 
 ```sh
 git clone https://github.com/XX888QM/clean-translate-extension.git
@@ -130,6 +134,16 @@ The extension reads from memory and IndexedDB on demand. Cleanup removes entries
 ## Changelog
 
 [更新记录 / Releases](https://github.com/XX888QM/clean-translate-extension/releases) · [中文](#中文) · [English](#english)
+
+### v1.5.9
+
+- 在弹窗底部新增「去 GitHub 查看」链接，提高浅色和深色模式下提示文字的对比度。
+- 修复翻译过程中网页替换正文后无法重试的问题。缓存导入会显示实际写入和跳过的条数。
+- 「全部手动」改为「默认手动」，明确提示网站例外。右键翻译时，选区过短或过长会提示字数范围。
+
+- Added a keyboard-accessible GitHub link and improved text contrast in light and dark modes.
+- Fixed retries when a page replaces its body during translation. Cache imports now report how many entries were saved and skipped.
+- Clarified site exceptions in manual mode. The context menu now explains the selection length limit when it applies.
 
 ### v1.5.8
 

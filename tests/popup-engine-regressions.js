@@ -40,6 +40,54 @@ module.exports = async function runPopupEngineRegressions(it) {
         return { element, settings, requests, runtime, local, context, click, change };
     }
 
+    await it('导入按后台写入和跳过数提示，不覆盖翻译状态，失败后可重选', async () => {
+        const p = setup();
+        const status = p.element('cacheImportStatus');
+        const input = p.element('importCacheFile');
+        p.element('status').textContent = '翻译中';
+        let failed, result, requests = 0;
+        status.classList.toggle = (name, enabled) => { if (name === 'error') failed = enabled; };
+        p.runtime.sendMessage = (message, callback) => {
+            if (message.type === 'CACHE_COUNT') return callback({ success: true, count: 8 });
+            requests++;
+            if (result instanceof Error) return Promise.reject(result);
+            return Promise.resolve(result);
+        };
+        const read = async text => {
+            input.value = 'cache.json';
+            input.files = [{ text: async () => {
+                if (text instanceof Error) throw text;
+                return text;
+            } }];
+            await input.listeners.change({ target: input });
+            assert.equal(input.value, '');
+            assert.equal(p.element('importCacheBtnTrigger').disabled, false);
+            assert.equal(p.element('status').textContent, '翻译中');
+        };
+        await read(new Error('private'));
+        assert.match(status.textContent, /读取失败/);
+        for (const text of ['{', 'null', '[]', '42']) {
+            await read(text);
+            assert.equal(failed, true);
+            assert.match(status.textContent, /无效的缓存文件格式/);
+        }
+        assert.equal(requests, 0);
+        const file = JSON.stringify({ a: 1, b: false });
+        for (result of [new Error('private'), { success: false, error: 'private' }, { success: true }]) {
+            await read(file);
+            assert.equal(failed, true);
+            assert.equal(status.textContent, '缓存导入失败，请重试');
+        }
+        result = { success: false, written: 0, skipped: 2 };
+        await read(file);
+        assert.equal(failed, true);
+        assert.equal(status.textContent, '没有可导入的缓存，跳过 2 条无效记录');
+        result = { success: true, written: 1, skipped: 2 };
+        await read(JSON.stringify({ a: 1, b: false, '[2,"zh-CN","google_free","Hello"]': '你好' }));
+        assert.equal(failed, false);
+        assert.equal(status.textContent, '已导入 1 条缓存，跳过 2 条无效记录');
+        assert.equal(p.element('cacheSize').textContent, '8 条');
+    });
     await it('连接测试只发送引擎，不发送密钥，阻止连点并显示成功', () => {
         const p = setup();
         p.click('engineTestBtn');

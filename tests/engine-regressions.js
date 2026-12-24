@@ -340,6 +340,44 @@ module.exports = async function runEngineRegressions(it) {
                 run('providerCooldowns.clear()');
             }
         });
+        await it('缓存导入只写可命中的键和非空译文，按事务结果计数', async () => {
+            const key = (text, version = 2, lang = 'zh-CN', engine = 'google_free') =>
+                JSON.stringify([version, lang, engine, text]);
+            const records = new Map([[key('saved'), '已有译文']]);
+            let abort = false;
+            context.chrome.alarms.get = noop;
+            context.db = {
+                transaction() {
+                    const pending = new Map();
+                    const tx = { objectStore: () => ({ put: (value, id) => pending.set(id, value.v) }) };
+                    queueMicrotask(() => {
+                        if (abort) return tx.onabort();
+                        for (const [id, value] of pending) records.set(id, value);
+                        tx.oncomplete();
+                    });
+                    return tx;
+                },
+            };
+            run('cacheDB = Promise.resolve(db)');
+            const save = entries => message({ type: 'CACHE_PUT_BATCH', entries }, extension);
+            const invalid = {
+                a: 1, b: false, legacy: '旧缓存', [key('saved')]: ' ', [key('bad')]: { v: 1 },
+                [key('a\nb')]: '旧版', [key('abc', 3)]: '错版', [key('x', 2, 'INVALID')]: '未知语言',
+                [key('x', 2, 'ja', 'other')]: '未知引擎', [key(' ')]: '空原文', [key('x'.repeat(1501))]: '过长',
+                [key('spaces').replace(',', ', ')]: '非规范键',
+                [key(' padded')]: '开头空格', [key('a\nb ', 3)]: '结尾空格',
+            };
+            const skipped = Object.keys(invalid).length;
+            for (const entries of [null, [], 'text', {}]) assert.equal((await save(entries)).success, false);
+            assert.deepEqual(plain(await save(invalid)), { success: false, written: 0, skipped });
+            assert.deepEqual([...records], [[key('saved'), '已有译文']]);
+            const valid = { [key('Hello')]: '你好', [key('a\nb', 3)]: '甲\n乙' };
+            assert.deepEqual(plain(await save({ ...valid, ...invalid })), { success: true, written: 2, skipped });
+            assert.deepEqual([...records], [[key('saved'), '已有译文'], ...Object.entries(valid)]);
+            abort = true;
+            assert.equal((await save({ [key('saved')]: '未提交' })).success, false);
+            assert.equal(records.get(key('saved')), '已有译文');
+        });
     } finally {
         timers.forEach(item => clearTimeout(item.timer));
     }

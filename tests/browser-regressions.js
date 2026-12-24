@@ -236,6 +236,23 @@ async function verify(ctx) {
     await popup.waitForFunction(() => !document.querySelector('#translateModeSelect').disabled);
     await popup.locator('#translateModeSelect').selectOption('manual');
     await popup.waitForFunction(() => document.querySelector('#status').textContent.includes('翻译模式已保存'));
+    assert.equal(await popup.locator('#translateModeSelect option:checked').innerText(), '默认手动');
+    assert.match(await popup.locator('#whitelistHint').innerText(), /仍会自动翻译/);
+    for (const colorScheme of ['light', 'dark']) {
+        await popup.emulateMedia({ colorScheme });
+        const ratios = await popup.evaluate(() => {
+            const luminance = rgb => rgb.match(/\d+/g).slice(0, 3).reduce((sum, value, index) => {
+                const c = Number(value) / 255;
+                return sum + [0.2126, 0.7152, 0.0722][index] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+            }, 0.05);
+            const background = luminance(getComputedStyle(document.body).backgroundColor);
+            return ['.mode-hint', '#whitelistHint', '.api-key-hint', '.glossary-hint'].map(selector => {
+                const text = luminance(getComputedStyle(document.querySelector(selector)).color);
+                return Math.max(text, background) / Math.min(text, background);
+            });
+        });
+        assert.ok(ratios.every(value => value >= 4.5), colorScheme + ' 提示文字对比度不足');
+    }
     await close(popup);
     await expectText('p', 'Auto page');
     await append('Manual now');
@@ -274,6 +291,26 @@ async function verify(ctx) {
     await popup.locator('#clearCacheBtn').click();
     await popup.waitForFunction(() => document.getElementById('clearCacheBtn').textContent === '已清除');
     await sleep(700);
+    assert.equal(await count(), 0);
+    const importCache = async (entries, expected) => {
+        const picker = popup.waitForEvent('filechooser');
+        await popup.locator('#importCacheBtnTrigger').click();
+        await (await picker).setFiles({
+            name: 'cache.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(entries))
+        });
+        await popup.waitForFunction(value => document.querySelector('#cacheImportStatus').textContent === value, expected);
+    };
+    await importCache({ a: 1, b: false }, '没有可导入的缓存，跳过 2 条无效记录');
+    assert.equal(await count(), 0);
+    const importedKey = JSON.stringify([2, 'zh-CN', 'google_free', 'Imported text']);
+    await importCache({ [importedKey]: '导入的译文', bad: '无效' }, '已导入 1 条缓存，跳过 1 条无效记录');
+    assert.equal(await count(), 1);
+    const exported = await worker.evaluate(() => cacheGetAll());
+    assert.deepEqual(exported, { [importedKey]: '导入的译文' });
+    await importCache(exported, '已导入 1 条缓存');
+    assert.equal(await count(), 1);
+    await popup.locator('#clearCacheBtn').click();
+    await popup.waitForFunction(() => !document.querySelector('#cacheImportStatus').textContent);
     assert.equal(await count(), 0);
     await close(popup);
     await page.bringToFront();
@@ -321,6 +358,39 @@ async function verify(ctx) {
     await send('RESTORE_ORIGINAL');
     await expectText('p', 'Different value');
     console.log('通过：翻译中网页更新，旧结果不会回写或报成功');
+    await show(page, 'replacement.test', '<p>Waiting original body</p>', 'Waiting original body');
+    await reset();
+    popup = await open();
+    await popup.locator('#translateBtn').click();
+    await waitFor(async () => (await calls()).includes('Waiting original body'), '旧正文请求未发出');
+    await page.evaluate(() => {
+        const body = document.createElement('body');
+        const p = document.createElement('p');
+        p.textContent = 'Replacement body';
+        body.append(p);
+        document.body.replaceWith(body);
+    });
+    await popup.locator('#retryBtn').waitFor();
+    assert.equal((await send('GET_TRANSLATION_STATUS')).running, false);
+    assert.match(await popup.locator('#status').innerText(), /网页内容已更新，请重试/);
+    await popup.locator('#retryBtn').click();
+    await expectText('p', '译-Replacement body');
+    await popup.locator('#restoreBtn').click();
+    await expectText('p', 'Replacement body');
+    await close(popup);
+    await reset();
+    for (const length of [1, 501]) {
+        const text = 'x'.repeat(length);
+        await page.evaluate(value => {
+            document.getElementById('yx-toast-container')?.remove();
+            const p = document.querySelector('p');
+            p.textContent = value;
+            getSelection().selectAllChildren(p);
+        }, text);
+        await send('TRANSLATE_SELECTION', { text });
+        await expectText('#yx-toast-container .yx-toast-message span', '请选中 2–500 个字符再翻译');
+    }
+    assert.deepEqual(await calls(), []);
     await show(page, 'cancel.test', '<p>Waiting cancellation</p>');
     await reset();
     await send('START_TRANSLATE');

@@ -219,6 +219,41 @@ module.exports = async function runSessionRegressions(it) {
         assert.equal(records.size, 0, '延迟迁移不能在清除后回填');
     });
 
+    await it('右键翻译越界选区提示字数，自动划词、编辑区或选区已变化时保持静默', async () => {
+        const messages = [], popups = [], requests = [];
+        const { run, receive, events, node, paragraph } = createContent(request => requests.push(request), {
+            messages, popups, setTimeout: fn => fn(),
+        });
+        let text;
+        node.parentElement = paragraph;
+        run('window').getSelection = () => ({
+            rangeCount: 1, isCollapsed: false, toString: () => text,
+            getRangeAt: () => ({ commonAncestorContainer: node, getBoundingClientRect: () => ({ left: 1, bottom: 2 }) }),
+        });
+        run('showToast = message => messages.push(message); showSelectionPopup = text => popups.push(text); initSelectionTranslate()');
+        const select = value => receive({ type: 'TRANSLATE_SELECTION', text: value });
+        for (const length of [1, 501]) {
+            text = 'a'.repeat(length);
+            events.mouseup({ isTrusted: true, button: 0, composedPath: () => [paragraph] });
+            await nextTurn();
+            select('stale');
+            paragraph.isContentEditable = true;
+            select(text);
+            paragraph.isContentEditable = false;
+            assert.deepEqual(messages, []);
+            select(text);
+            assert.deepEqual(messages.splice(0), ['请选中 2–500 个字符再翻译']);
+        }
+        assert.deepEqual(requests, []);
+        assert.deepEqual(popups, []);
+        for (const length of [2, 500]) {
+            text = 'a'.repeat(length);
+            select(text);
+            assert.deepEqual(popups.splice(0), [text]);
+        }
+        assert.deepEqual(messages, []);
+    });
+
     await it('划词消息断线等待重试时按 Esc，取消原任务且不重发', async () => {
         const requests = [];
         const timers = new Map();
@@ -246,6 +281,77 @@ module.exports = async function runSessionRegressions(it) {
         assert.equal(run('selectionPopup.hidden'), true);
         assert.deepEqual(requests.map(({ type }) => type), ['TRANSLATE_COMPARE', 'CANCEL_TRANSLATION']);
         assert.equal(requests[1].jobId, requests[0].jobId);
+    });
+
+    await it('整页请求期间替换 body，结束后释放锁并可翻译新正文', async () => {
+        const first = deferred();
+        const batches = [];
+        const { run, receive, node, paragraph } = createContent(async request => {
+            if (request.type !== 'TRANSLATE_TEXT_BATCH') return { success: true };
+            batches.push(...request.texts);
+            if (batches.length === 1) return first.promise;
+            return { success: true, ...translation, results: { 'New sentence': '新正文' } };
+        });
+        run('showToast = showProgressBar = hideProgressBar = updateProgress = () => {}');
+        const status = () => receive({ type: 'GET_TRANSLATION_STATUS' });
+        receive({ type: 'START_TRANSLATE' });
+        await nextTurn();
+        assert.deepEqual(batches, ['Example sentence']);
+        node.isConnected = false;
+        const body = run('document.body = { ...document.body }');
+        first.resolve({ success: true, ...translation, results: { 'Example sentence': '旧正文' } });
+        await nextTurn();
+        assert.equal(status().running, false);
+        assert.equal(node.nodeValue, 'Example sentence');
+        paragraph.parentElement = body;
+        node.nodeValue = 'New sentence';
+        node.isConnected = true;
+        receive({ type: 'START_TRANSLATE' });
+        await nextTurn();
+        assert.deepEqual(batches, ['Example sentence', 'New sentence']);
+        assert.equal(node.nodeValue, '新正文');
+        assert.equal(status().running, false);
+        assert.equal(status().outcome.completed, 1);
+    });
+
+    await it('读取设置时正文已替换，给出重试入口而非报告页面为空', async () => {
+        const settings = deferred();
+        const { run, receive, node, paragraph } = createContent(async () => ({}));
+        run('showToast = showProgressBar = hideProgressBar = updateProgress = () => {}');
+        run('chrome.storage.local').get = () => settings.promise;
+        receive({ type: 'START_TRANSLATE' });
+        node.isConnected = false;
+        paragraph.isConnected = false;
+        run('document.body = { ...document.body }');
+        settings.resolve({});
+        await nextTurn();
+        const { running, outcome } = receive({ type: 'GET_TRANSLATION_STATUS' });
+        assert.equal(running, false);
+        assert.ok(outcome.failed > 0);
+        assert.match(outcome.message, /网页内容已更新，请重试/);
+    });
+
+    await it('还原后立即重译，旧请求结束不能释放新任务的锁', async () => {
+        const oldRead = deferred(), newRead = deferred();
+        const reads = [oldRead, newRead];
+        const { run, receive, node } = createContent(async request => {
+            if (request.type === 'CACHE_GET_BATCH') return reads.shift().promise;
+        });
+        run('hideProgressBar = () => {}');
+        const oldTask = run('performTranslation()');
+        await nextTurn();
+        run('restoreOriginal(true)');
+        const newTask = run('performTranslation()');
+        await nextTurn();
+        assert.equal(reads.length, 0);
+        oldRead.resolve({ success: true, results: { 'Example sentence': '旧结果' } });
+        assert.equal((await oldTask).cancelled, true);
+        assert.equal(receive({ type: 'GET_TRANSLATION_STATUS' }).running, true);
+        assert.equal(node.nodeValue, 'Example sentence');
+        newRead.resolve({ success: true, results: { 'Example sentence': '新结果' } });
+        assert.equal((await newTask).completed, 1);
+        assert.equal(receive({ type: 'GET_TRANSLATION_STATUS' }).running, false);
+        assert.equal(node.nodeValue, '新结果');
     });
 
     await it('完成通知遇断线时还原原文，不再补发旧通知', async () => {

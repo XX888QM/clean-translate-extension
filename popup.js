@@ -336,7 +336,11 @@ chrome.storage.local.get(['translate_mode', 'auto_translate_enabled', 'bilingual
 
 // 说明白名单与下方「自动」的关系。
 function updateWhitelistHint() {
-    document.getElementById('whitelistHint').style.display = translateModeSelect.value === 'whitelist' ? 'block' : 'none';
+    const hint = document.getElementById('whitelistHint');
+    const mode = translateModeSelect.value;
+    hint.textContent = mode === 'manual' ? '标为「自动」的网站仍会自动翻译。' :
+        mode === 'whitelist' ? '在下方「当前网站」点「自动」，即可把网站加入自动翻译名单' : '';
+    hint.hidden = !hint.textContent;
 }
 
 // 翻译模式切换
@@ -413,6 +417,7 @@ updateStats();
 // ========== 缓存管理（通过 background IndexedDB） ==========
 const cacheSizeEl = document.getElementById('cacheSize');
 const clearCacheBtn = document.getElementById('clearCacheBtn');
+const importCacheBtn = document.getElementById('importCacheBtnTrigger');
 
 let cacheReadVersion = 0;
 function updateCacheSize() {
@@ -433,15 +438,16 @@ updateCacheSize();
 if (clearCacheBtn) {
     clearCacheBtn.addEventListener('click', () => {
         if (!chrome.runtime?.id || clearCacheBtn.disabled) return;
-        clearCacheBtn.disabled = true;
+        clearCacheBtn.disabled = importCacheBtn.disabled = true;
         chrome.runtime.sendMessage({ type: 'CACHE_CLEAR' }, (response) => {
-            clearCacheBtn.disabled = false;
+            clearCacheBtn.disabled = importCacheBtn.disabled = false;
             if (chrome.runtime.lastError || !response?.success) {
                 clearCacheBtn.textContent = '失败';
                 setTimeout(() => { clearCacheBtn.textContent = '清除'; }, 2000);
                 return;
             }
             cacheReadVersion++;
+            showCacheImportStatus('');
             if (cacheSizeEl) cacheSizeEl.textContent = '0 条';
             clearCacheBtn.textContent = '已清除';
             setTimeout(() => { clearCacheBtn.textContent = '清除'; }, 2000);
@@ -465,43 +471,47 @@ document.getElementById('exportCacheBtn').addEventListener('click', () => {
 });
 
 // 导入缓存
-document.getElementById('importCacheBtnTrigger').addEventListener('click', () => {
+importCacheBtn.addEventListener('click', () => {
     document.getElementById('importCacheFile').click();
 });
 
-document.getElementById('importCacheFile').addEventListener('change', (e) => {
+function showCacheImportStatus(message, failed = false) {
+    const status = document.getElementById('cacheImportStatus');
+    status.textContent = message;
+    status.classList.toggle('error', failed);
+}
+
+document.getElementById('importCacheFile').addEventListener('change', async (e) => {
     const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-        try {
-            const imported = JSON.parse(evt.target.result);
-            if (typeof imported !== 'object' || Array.isArray(imported)) {
-                const statusDiv = document.getElementById('status');
-                statusDiv.textContent = '无效的缓存文件格式';
-                statusDiv.className = 'status error';
-                return;
-            }
-            chrome.runtime.sendMessage({ type: 'CACHE_PUT_BATCH', entries: imported }, (response) => {
-                if (chrome.runtime.lastError || !response?.success) return;
-                updateCacheSize();
-                const statusDiv = document.getElementById('status');
-                statusDiv.textContent = `已导入 ${Object.keys(imported).length} 条缓存`;
-                statusDiv.className = 'status success';
-                setTimeout(() => {
-                    statusDiv.textContent = '准备就绪';
-                    statusDiv.className = 'status';
-                }, 3000);
-            });
-        } catch (err) {
-            const statusDiv = document.getElementById('status');
-            statusDiv.textContent = '缓存文件解析失败';
-            statusDiv.className = 'status error';
-        }
-    };
-    reader.readAsText(file);
+    if (!file || importCacheBtn.disabled) return;
     // 重置文件输入，允许重复选择同一文件
     e.target.value = '';
+    importCacheBtn.disabled = clearCacheBtn.disabled = true;
+    clearCacheBtn.textContent = '清除';
+    showCacheImportStatus('正在导入缓存…');
+    let failure = '缓存文件读取失败，请重试';
+    try {
+        const text = await file.text();
+        failure = '无效的缓存文件格式';
+        const entries = JSON.parse(text);
+        if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+            return showCacheImportStatus(failure, true);
+        }
+        failure = '缓存导入失败，请重试';
+        if (!chrome.runtime?.id) return showCacheImportStatus(failure, true);
+        const result = await chrome.runtime.sendMessage({ type: 'CACHE_PUT_BATCH', entries });
+        const skipped = result?.skipped ? `，跳过 ${result.skipped} 条无效记录` : '';
+        if (result?.written === 0) return showCacheImportStatus('没有可导入的缓存' + skipped, true);
+        if (!result?.success || !Number.isInteger(result.written) || result.written < 1) {
+            return showCacheImportStatus(failure, true);
+        }
+        showCacheImportStatus(`已导入 ${result.written} 条缓存` + skipped);
+        updateCacheSize();
+    } catch {
+        showCacheImportStatus(failure, true);
+    } finally {
+        importCacheBtn.disabled = clearCacheBtn.disabled = false;
+    }
 });
 
 // ========== 术语管理 ==========
@@ -761,6 +771,7 @@ function updateApiKeyPanel(engine) {
   baiduAppIdRow.style.display = engine === 'baidu' ? 'flex' : 'none';
   // 更新提示文字
   apiKeyHint.textContent = ENGINE_HINTS[engine] || '';
+  apiKeyHint.classList.toggle('error', false);
   // 从 storage 加载已保存的 key
   chrome.storage.local.get(['api_keys'], (result) => {
     if (generation !== panelGeneration || engine !== engineSelect.value) return;
@@ -782,10 +793,10 @@ function updateApiKeyPanel(engine) {
                    (engine !== 'baidu' || !!(keys.baidu_appid && keys.baidu_appid.trim()));
     if (!hasKey) {
       apiKeyHint.textContent = '⚠ 未配置 API Key，翻译将临时使用免费 Google 翻译';
-      apiKeyHint.style.color = '#d93025';
+      apiKeyHint.classList.toggle('error', true);
     } else {
       apiKeyHint.textContent = ENGINE_HINTS[engine] || '';
-      apiKeyHint.style.color = '';
+      apiKeyHint.classList.toggle('error', false);
     }
   });
 }
@@ -851,7 +862,7 @@ apiKeySaveBtn.addEventListener('click', () => {
       // 保存后刷新面板，清除"未配置"红字提示
       savedEngineKeys = keys;
       apiKeyHint.textContent = keyValue && (engine !== 'baidu' || appIdValue) ? ENGINE_HINTS[engine] : '⚠ 未配置 API Key，翻译将临时使用免费 Google 翻译';
-      apiKeyHint.style.color = keyValue && (engine !== 'baidu' || appIdValue) ? '' : '#d93025';
+      apiKeyHint.classList.toggle('error', !keyValue || (engine === 'baidu' && !appIdValue));
     });
   });
 });
