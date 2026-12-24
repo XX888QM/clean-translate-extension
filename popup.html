@@ -465,15 +465,27 @@
       margin-top: 14px;
       padding-top: 10px;
       border-top: 1px solid #e0e0e0;
-      font-size: 11px;
-      color: #9aa0a6;
+      font-size: 12px;
+      color: #5f6368;
       text-align: center;
     }
 
     .shortcuts-hint a {
-      color: #1a73e8;
+      color: #1967d2;
       text-decoration: none;
       cursor: pointer;
+    }
+
+    .shortcuts-hint a:hover,
+    .shortcuts-hint a:focus-visible {
+      text-decoration: underline;
+    }
+
+    .repository-link {
+      display: block;
+      width: fit-content;
+      margin: 6px auto 0;
+      line-height: 24px;
     }
 
     /* 翻译引擎配置 */
@@ -698,7 +710,7 @@
       }
 
       .shortcuts-hint {
-        color: #5f6368;
+        color: #bdc1c6;
       }
 
       .shortcuts-hint a {
@@ -947,6 +959,7 @@
 
   <div class="shortcuts-hint">
     快捷键: Alt+T 翻译 | Alt+R 还原 <a id="shortcutsEdit" href="#" title="打开 Chrome 快捷键设置页重新绑定">修改</a>
+    <a class="repository-link" href="https://github.com/XX888QM/clean-translate-extension" target="_blank" rel="noopener noreferrer">去 GitHub 查看</a>
   </div>
 
   <script src="site-policy.js"></script>

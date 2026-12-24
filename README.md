@@ -1,196 +1,225 @@
-# YX Clean Translator (YX 纯净网页翻译)
+<p align="center">
+  <img src="icons/icon128.png" width="80" height="80" alt="YX">
+</p>
 
-<div align="center">
-  <img src="icons/icon128.png" alt="Logo" width="100"/>
-  <h3>A clean, fast, and crash-free webpage translator for Chrome.</h3>
-  <p>专为极致阅读体验设计的 Chrome 网页翻译插件。无侵入式文本替换，完美解决 React/Vue 页面翻译崩溃问题。</p>
-</div>
+# YX 纯净网页翻译 · YX Clean Translator
 
----
+[中文](#中文) · [English](#english) · [Chrome Web Store](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) · [下载 ZIP / Download ZIP · v1.5.8](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.8/YX-Clean-Translator-v1.5.8.zip) · [MIT](LICENSE)
 
-## ✨ Features (功能亮点)
+## 中文
 
-- 🚀 **Crash-Free Translation / 零崩溃翻译**
-  Uses non-invasive text node replacement to safely translate complex web apps (React, Vue, SPA) without breaking the DOM.
-  采用 `TreeWalker` 逐节点替换 `nodeValue`，不触碰 `innerHTML`，完美兼容 React / Vue / 任意 SPA 框架。
+在 Chrome 里翻译整页、选中的一句话，或对照原文阅读。支持 **15 种目标语言、9 个翻译引擎**。默认使用 Google 免费翻译，无需填写密钥。
 
-- 🌐 **9 Translation Engines / 9 大翻译引擎**
-  Google Free（默认，免配置）、Google Cloud、DeepL（自动识别 Free / Pro）、百度、OpenAI、Anthropic Claude、DeepSeek、MiniMax、智谱 GLM。失败自动回退到 Google Free。
+### 安装
 
-- ⚡ **Smart Caching / 智能缓存**
-  内存 LRU + IndexedDB 双层缓存；30 天未访问自动过期，总量超过 50 MB 自动按访问时间淘汰，永远不会撑爆磁盘。
+- **商店安装**　打开 [Chrome 应用商店](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm)，点击「添加至 Chrome」。适合需要自动更新的用户。
+- **手动安装**　下载 [v1.5.8 扩展包](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.8/YX-Clean-Translator-v1.5.8.zip)，可在[发布页](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.8)核对校验值。解压后打开 `chrome://extensions/`，启用「开发者模式」，点击「加载已解压的扩展程序」，选择**直接包含 `manifest.json` 的文件夹**。保留这个文件夹，手动安装的版本需要自行更新。
 
-- 🎯 **Per-Site Preferences / 网站偏好**
-  默认手动翻译；支持「自动翻译全部 / 仅白名单 / 全部手动」三种模式，展开「网站偏好列表」可切换各网站的「自动」「从不」，或清除单个网站的偏好。「从不」会关闭自动翻译与自动划词，仍可手动翻译。
+需要 Chrome 102 或更高版本。主分支可能包含商店版尚未发布的改动。
 
-- 🤖 **AI Glossary / AI 术语校对**
-  内置 420+ AI/ML 专有术语词表，翻译为中文时自动校正常见错译（如 "Agent" → 智能体、"Token" → Token），支持用户自定义术语。
+### 常用操作
 
-- 🪟 **Selection Comparison / 划词多引擎对比**
-  右键选中文本可同时获得当前引擎和 Google Free 的翻译，对比择优。
+| 想做什么 | 怎么操作 |
+| --- | --- |
+| 翻译当前页 | 点击「翻译当前页面」或按 `Alt+T`。按 `Alt+R` 还原原文。快捷键冲突时，点击弹窗底部的「修改」。 |
+| 对照阅读 | 开启「双语对照模式」。已有译文会立即重排，无需重新请求。悬停在译文上也能查看原文。 |
+| 只翻译一句 | 选中文字，或右键选择「翻译选中文本」。可以复制译文，也可以对比所选引擎和 Google 免费翻译的结果。 |
+| 只让部分网站自动翻译 | 将模式设为 **仅翻译标「自动」的网站**，在目标网站点击「自动」。在「网站偏好列表」中修改或清除记录。 |
+| 精译一段文字 | 先在弹窗中保存语言模型服务的密钥。悬停在译文上，点击「精译本段」，选择该服务，预览后再决定是否替换。 |
+| 修正反复出现的错译 | 在划词结果中点击「纠错并记住术语」。保存后点击「重新翻译」绕过旧缓存。术语校对仅用于中文译文。 |
 
-- **单段精译与术语纠错（v1.5.6）**
-  翻译后悬停译文，点「精译本段」，使用已配置的 AI 引擎生成预览，确认后才按原文本节点替换；取消或失败保留当前内容。划词结果可「纠错并记住术语」，明确确认后保存至 Chrome 同步存储；中文译文的 AI 引擎同样应用术语。修改术语后点「重新翻译」绕过旧缓存。
+中文译文使用内置技术术语表校对。除默认的 Google 免费翻译外，还可配置 Google Cloud、DeepL、百度翻译或五种语言模型服务。DeepL 会根据密钥自动选择 Free 或 Pro 接口。
 
-- **引擎连接测试与实际来源**
-  「测试连接」只检测当前引擎。「检测主备连接」分别检查当前引擎、Google 免费和 MyMemory。检测只发送固定短词 `Hello`，不发送网页内容，不写翻译缓存。翻译完成及划词结果显示实际来源，区分本地缓存、所选引擎、Google 免费与 MyMemory。
+### 翻译失败时
 
-- 🔒 **Privacy-First / 隐私优先**
-  无自建服务器；API 密钥仅存 `chrome.storage.local`，不上云；`<input>` / `<textarea>` / contenteditable 元素绝不进入翻译请求。
+「测试连接」只检查当前引擎。「检测主备连接」分别检查当前引擎、Google 免费翻译和 MyMemory。两种检测都只发送固定短词 `Hello`，不发送网页内容，也不写入翻译缓存。
 
-## 🛠 Installation (安装指南)
+如果部分内容失败，点「重试未完成内容」即可。Google 免费翻译受限时，扩展会尝试备用服务。翻译结果会标明实际来源，备用译文不会写入所选引擎的缓存。
 
-### From Chrome Web Store
-Visit [YX 纯净网页翻译 on Chrome Web Store](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) and click "Add to Chrome". The store provides the latest approved version.
+### 隐私与设置
 
-### Manual Installation (开发版安装)
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/XX888QM/clean-translate-extension.git
-   ```
-2. Open Chrome and navigate to `chrome://extensions/`.
-3. Enable **Developer mode** (top right corner).
-4. Click **Load unpacked** and select the directory.
-5. （可选）在扩展弹窗里选择翻译引擎并填入对应的 API Key。
+- 整页翻译默认手动启动。**划词翻译默认开启**，普通网页上选中的文字可能发给翻译服务，可在弹窗单独关闭。敏感站点和设为「从不」的网站会停用自动整页、自动划词和动态翻译。
+- 文本直接发给翻译服务。划词对比或失败重试时，Google 免费翻译或 MyMemory 也可能收到文本。扩展跳过输入框和可编辑区域，但网页正文仍可能包含个人信息。
+- 密钥只保存在本机，仅发送给对应服务。自定义术语可通过 Chrome 同步到 Google 账号。缓存保存在本地，导出的缓存文件含原文和译文。详见[隐私政策](PRIVACY_POLICY.md)。
 
-## ⌨️ Shortcuts (快捷键)
+[开发与测试](#development) · [更新记录](#changelog) · [English](#english)
 
-| 操作 | 默认 |
-|---|---|
-| 翻译当前页面 | `Alt + T` |
-| 还原原文 | `Alt + R` |
+## English
 
-## 📦 Project Structure
+Translate a page, look up a selected sentence, or read the original and translation together in Chrome. Choose from **15 target languages and 9 engines**. The default Google Translate service requires no API key.
 
-```
-.
-├── manifest.json       # Manifest V3 配置（permissions / commands / icons）
-├── background.js       # Service Worker：9 引擎路由、IDB 缓存、缓存淘汰、术语校对
-├── site-policy.js      # 弹窗和网页共用的敏感站点判断
-├── content.js          # Content Script：DOM 遍历、内存缓存、UI 交互
-├── popup.html / .js    # 弹窗 UI：引擎切换、API Key、翻译模式、网站偏好
-├── icons/              # 应用图标
-├── tests/             # 纯函数与翻译链路边界回归（Node.js 跑）
-├── CLAUDE.md           # Claude Code 用项目说明
-├── AGENTS.md           # Codex CLI 用项目说明（与 CLAUDE.md 同步）
-└── PRIVACY_POLICY.md   # 双语隐私政策
-```
+### Install
 
-## 🔐 Permissions (权限说明)
+- **Chrome Web Store** · Open the [store listing](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) and click **Add to Chrome** for automatic updates.
+- **Manual install** · Download the [v1.5.8 extension ZIP](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.8/YX-Clean-Translator-v1.5.8.zip) and verify its SHA-256 hash on the [release page](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.8). Extract the ZIP, open `chrome://extensions/`, enable **Developer mode**, and click **Load unpacked**. Select the **folder that directly contains `manifest.json`**. Keep that folder in place and update it manually.
 
-| 权限 | 用途 |
-|---|---|
-| `activeTab` | 当前 Tab 内容访问 |
-| `storage` | 保存设置、API Key、翻译缓存 |
-| `contextMenus` | "翻译选中文本" / "翻译整个页面" 右键菜单 |
-| `alarms` | 每日定时清理 IndexedDB 缓存中过期条目 |
-| `<all_urls>` content script | 翻译脚本注入任意网页；默认手动，未触发且未开启自动翻译时不发送页面文本 |
+Requires Chrome 102 or later. The main branch may include changes that have yet to reach the store.
 
-详见 [Privacy Policy](PRIVACY_POLICY.md)。
+### Quick start
 
-## 🧪 Development
+The popup uses Chinese labels. The table shows what to click.
 
-```bash
-# 跑测试（纯函数与模拟浏览器边界回归，不能代替实际扩展验收）
+| Task | Steps |
+| --- | --- |
+| Translate or restore a page | Click **翻译当前页面** or press `Alt+T`. Press `Alt+R` to restore the original. Click **修改** at the bottom of the popup to change shortcuts. |
+| Read both languages | Turn on **双语对照模式**. Existing translations appear alongside the originals without another request. You can also hover over a translation to see the source. |
+| Translate a sentence | Select text or right-click and choose **翻译选中文本**. Copy the result or compare your chosen engine with Google Translate. |
+| Translate only certain sites automatically | Choose **仅翻译标「自动」的网站**, then click **自动** on each site. Manage or clear saved choices under **网站偏好列表**. |
+| Refine one paragraph | Save an API key for a language model service in the popup. Hover over the translation, click **精译本段**, choose that service, and preview the result before applying it. |
+| Fix a recurring mistranslation | Click **纠错并记住术语** in a selection result. Save the correction and click **重新翻译** to bypass cached translations. Glossary corrections apply to Chinese output only. |
+
+A built-in technical glossary helps correct Chinese translations. Alongside Google Translate (Free), you can configure Google Cloud, DeepL, Baidu Translate, or five language model services. DeepL keys automatically select the Free or Pro endpoint.
+
+### Troubleshooting
+
+**测试连接** checks the selected engine. **检测主备连接** checks that engine, Google Translate (Free), and MyMemory separately. Both checks send only the word `Hello`, exclude page content, and leave the translation cache unchanged.
+
+Click **重试未完成内容** to retry only the parts that failed. When Google rate-limits requests, the extension can use a fallback service. Results identify the actual provider. Fallback translations stay out of the selected engine’s cache.
+
+### Privacy and settings
+
+- Full-page translation starts manually by default. **Selection translation is on by default.** Selecting text on a regular page may send it to a translation service. Turn it off with **划词翻译**. Sensitive sites and sites set to **从不** disable automatic page, selection, and dynamic translation.
+- The extension sends text directly to translation providers. Comparison and retries may also send text to Google Translate (Free) or MyMemory. The extension skips input fields and editable areas. Ordinary page text can still contain personal information.
+- Keys stay on your device and go only to the corresponding provider. Chrome Sync can sync custom glossary entries to your Google account. The local cache and its exported files contain source text and translations. See the [privacy policy](PRIVACY_POLICY.md).
+
+## Development
+
+**开发与测试** · [更新记录 / Changelog](#changelog)
+
+原生 JavaScript 和 Manifest V3，无需构建。克隆后按上面的手动安装步骤加载项目根目录。修改后在扩展管理页点「重新加载」，再刷新测试网页。主分支的弹窗底部有「去 GitHub 查看」链接，商店版和 ZIP 版 1.5.8 尚未包含此入口。
+
+The extension uses plain JavaScript and Manifest V3. No build step is required. Load the cloned directory as an unpacked extension. After editing, reload the extension and refresh the test page. The main branch adds a **去 GitHub 查看** link at the bottom of the popup. The v1.5.8 store and ZIP builds predate this link.
+
+```sh
+git clone https://github.com/XX888QM/clean-translate-extension.git
+cd clean-translate-extension
 node tests/run-tests.js
-
-# 可选浏览器验收，需本机可解析 playwright 并已安装完整 Chromium。使用临时配置和模拟网络。
-node tests/browser-regressions.js
-# 也可追加解压后的商店包目录，直接验收待上传的文件。
-
-# 加载扩展：chrome://extensions/ → 开发者模式 → 加载未打包 → 选择本目录
-# 修改源码后：在该扩展卡片上点击刷新按钮
 ```
 
-更多开发细节（架构、消息协议、安全机制）见 [CLAUDE.md](CLAUDE.md)。
+可选的浏览器测试需要本机已安装 Playwright 和完整 Chromium。测试使用临时浏览器配置和模拟网络。可在命令后追加解压后的扩展目录。
 
-## 📝 Changelog
+The optional browser suite requires Playwright and a full Chromium installation. It uses a temporary profile and simulated network responses. To test a release ZIP, extract it and pass the extension directory as an argument.
+
+```sh
+node tests/browser-regressions.js
+```
+
+| 文件 / File | 用途 | Purpose |
+| --- | --- | --- |
+| [manifest.json](manifest.json) | 扩展入口、权限和快捷键 | Entry points, permissions, and shortcuts |
+| [content.js](content.js) | 遍历文本节点、还原原文、处理动态网页 | Walk text nodes, restore originals, and track page updates |
+| [background.js](background.js) | 调用引擎、管理缓存和校对术语 | Route requests, maintain the cache, and apply glossary corrections |
+| [site-policy.js](site-policy.js) | 识别敏感网站 | Identify sensitive sites |
+| [popup.html](popup.html) · [popup.js](popup.js) | 弹窗界面与设置 | Popup controls and preferences |
+| [tests/](tests/) | 回归测试 | Regression tests |
+
+### 权限与存储 / Permissions and storage
+
+| 权限 / Permission | 用途 | Purpose |
+| --- | --- | --- |
+| `activeTab` | 操作当前标签页 | Work with the active tab |
+| `storage` | 保存设置、密钥和术语 | Store preferences, credentials, and glossary entries |
+| `contextMenus` | 添加整页与划词翻译菜单 | Add page and selection commands to the context menu |
+| `alarms` | 定期清理缓存 | Schedule cache cleanup |
+| `<all_urls>` | 在允许的网页上加载内容脚本 | Load the content script on eligible pages |
+
+扩展按需读取内存和 IndexedDB 缓存。清理时先移除超过 30 天未使用的记录，再按最近使用时间淘汰超出约 50 MB 的部分。
+
+The extension reads from memory and IndexedDB on demand. Cleanup removes entries unused for more than 30 days, then evicts the least recently used entries until the cache fits within roughly 50 MB.
+
+## Changelog
+
+[更新记录 / Releases](https://github.com/XX888QM/clean-translate-extension/releases) · [中文](#中文) · [English](#english)
 
 ### v1.5.8
 
-- 修正 MyMemory 自动识别源语言的参数，长文本按 500 个 UTF-8 字节以内分段。只有全部分段成功才替换对应原文。
-- Google 免费翻译受限时按服务提示退避，持续受限时切换到备用服务。超时保留同组内已完成的条目。
-- 分别提示限流、网络异常、超时和服务不可用。弹窗增加「检测主备连接」，划词对比复用同一次备用请求。
-- 展开「网站偏好列表」可查看、修改或清除已保存的域名和旧名单记录。敏感站点仍禁止自动翻译。
+- 修复 MyMemory 自动识别源语言的问题。长文本按每段不超过 500 个 UTF-8 字节拆分，所有分段成功后再替换原文。
+- Google 免费翻译受限时会等待重试或使用备用服务。超时保留同组已完成的条目，划词对比复用备用结果。
+- 新增「检测主备连接」和「网站偏好列表」，分别提示限流、网络错误、超时和服务不可用。敏感站点仍禁用自动翻译。
+
+- Fixed source-language detection in MyMemory. Long text is split into segments of up to 500 UTF-8 bytes. The original stays in place until all segments succeed.
+- Added backoff and fallback for Google rate limits. A timeout preserves completed items in the batch. Selection comparisons reuse fallback results.
+- Added connection diagnostics and a site preference list. Errors distinguish rate limits, network problems, timeouts, and service outages. Automatic translation stays off on sensitive sites.
+
+<details>
+<summary>历史版本 / Earlier versions</summary>
 
 ### v1.5.7
 
-- 输入框、富文本和隐藏区域不参与自动翻译，整页翻译跳过嵌套代码。敏感站和标记为「从不」的网站仅在明确操作时翻译一次。
-- 还原支持单字和全大写译文，保留网站更新后的文字、属性和标题。还原或撤销自动翻译时取消对应任务。
-- 支持空首屏、后加载正文、原节点文本更新及折叠展开。中文划词和中文标签可译为其他语言。
-- 各标签页、引擎和备用请求共享 8 个网络名额。限流先退避，多行文本按行校验，缺行保留原文。
-- 缓存按需读取。清除后所有打开的页面停用旧缓存和待写入结果。旧记录补记一次访问时间后按期清理。
-- 浏览器未给弹窗提供网址时，仍可显示翻译结果和管理当前网站偏好。
+- 自动翻译跳过输入框、富文本和隐藏区域，整页翻译跳过嵌套代码。还原时取消任务，保留网页后来更新的文字、属性和标题，修复单字及全大写译文还原遗漏。
+- 支持空首屏、后加载正文、原节点更新、折叠展开，以及将中文选区和标签译为其他语言。弹窗缺少网址时也能管理当前网站偏好。
+- 所有标签页共享 8 个网络请求名额，多行文本逐行校验。缓存按需读取，清除操作让所有标签页中的旧缓存和待写结果失效。旧记录补记一次访问时间后正常过期。
+
+- Skipped editable and hidden content during automatic translation and nested code during page translation. Restoring the original cancels pending work, handles single characters and uppercase text, and preserves newer page edits.
+- Added support for delayed content, updates to existing nodes, expanded sections, and translating Chinese selections and labels into other languages. Site preferences work even when the popup cannot access the tab URL.
+- Limited network requests to eight across tabs, validated multi-line responses line by line, and loaded cache entries on demand. Clearing the cache invalidates pending writes across tabs. Older entries receive a timestamp once so they can expire.
 
 ### v1.5.6
-- 单段精译：悬停译文选择 AI 引擎，先预览，确认后按原文本节点替换；取消、失败及过期请求保留当前内容
-- 划词纠错可保存为术语，明确同步告知；所有术语增删共用后台队列，避免并发覆盖，AI 中文译文同样应用校对
-- 弹窗新增已保存配置的连接测试，无备用服务和缓存；拦截未保存修改，净化错误提示
-- 页面与划词显示实际翻译来源，区分本地缓存、所选引擎、Google 免费和 MyMemory
-- 修复正确术语重复扩写，兼容缩短替换；回归测试151项，另通过12项真实浏览器交互检查（付费服务使用受控网络边界）
+
+- 支持单段精译预览、划词纠错和术语同步提示。术语修改依次保存，修正重复扩写和缩短替换问题。
+- 可测试已保存的引擎配置，查看整页和划词结果的实际来源。测试不使用备用服务或缓存，错误提示会隐藏服务响应正文。
+
+- Added paragraph previews, selection corrections, and a sync notice. Glossary edits are saved in order, with fixes for repeated and shortened replacements.
+- Added direct tests for saved credentials and provider labels for page and selection results. Tests bypass fallback services and caches. Errors omit provider response bodies.
 
 ### v1.5.5
-- 翻译结果区分完成、部分完成和失败；支持重试未完成内容、忽略缓存重新翻译
-- 缓存按语言和引擎隔离，失败结果及跨引擎降级结果不写入该引擎缓存
-- 长段落分片后完整回写，保留原有请求与速率限额；过长内容明确提示
-- 双语开关立即重绘已有译文，不重复请求；语言/引擎切换时作废旧结果
-- 划词译文可复制，气泡支持关闭、Esc 和内部滚动
+
+- 区分成功、部分完成和失败，支持重试未完成内容或绕过缓存重新翻译。缓存按语言和引擎隔离，排除失败结果及备用译文。
+- 长段落分片翻译后完整回写。切换双语模式直接重绘，切换语言或引擎作废旧结果。划词气泡支持复制、滚动和按 Esc 关闭。
+
+- Added partial results, targeted retries, and a cache bypass. Caches are separate for each language and engine and exclude failures and fallback results.
+- Reassembled long paragraphs before displaying them. Bilingual mode reuses existing translations. Changing languages or engines invalidates old results. Selection popups support copying, scrolling, and Esc to close.
 
 ### v1.5.4
-- 安全：划词只接受真实用户事件；动态网页翻译增加每分钟字符预算，阻止恶意页面持续刷付费 API
-- 安全：background 校验 content sender、单条 1500 字、单批 200 条 / 20000 字及每标签页请求预算
-- 隐私：新安装默认手动翻译；旧版明确开启自动翻译的用户升级后保留原偏好
-- 隐私：手动翻译不再暗中把当前网站改成自动翻译
-- 隐私政策：补全 Google 划词对比、Google 回退及 MyMemory 回退的真实接收方
-- 测试 85 → 92，新增安全边界回归用例
+
+- 新安装默认手动翻译，保留升级前明确设置的自动翻译偏好。手动翻译不再修改站点偏好。隐私政策补充划词对比和备用服务的数据流向。
+- 自动划词仅接受真实用户操作。后台校验发送方，限制每条 1,500 个字符、每批 200 条和 20,000 个字符，并限制各标签页的请求量与动态文本量。
+
+- Made manual translation the default for new installs, preserved existing automatic preferences, and separated manual actions from site settings. Updated privacy disclosures for comparisons and fallbacks.
+- Required user input for automatic selection translation. Added sender validation, per-tab budgets, and limits of 1,500 characters per item, 200 items and 20,000 characters per batch.
 
 ### v1.5.3
-- 划词翻译：弹窗新增开关（关闭立即生效）；敏感站（邮箱/网银/内网等）选中文本不再自动外发翻译接口，右键菜单显式翻译不受限
-- 敏感站透明化：弹窗"当前网站"显示"敏感站点 · 不自动翻译"并禁用「自动」按钮，明示保护而非故障
-- 白名单模式救活：选项改名"仅翻译标「自动」的网站"并附操作提示（原"白名单"无任何添加入口，选了等于全部不翻）
-- 目标语言 5 种 → 15 种（法/德/西/俄/葡/巴葡/意/阿/泰/越），与后端白名单一致性由测试锁定
-- 修复报错提示打绿勾：error toast 图标改红色，熔断提示改 error 类型
-- 快捷键提示新增"修改"入口，一键跳转 Chrome 快捷键设置页
-- 页内浮层（悬停原文 / 划词气泡）支持深色模式
-- 细节：双语开关提示"重新翻译后生效"；开关/下拉/术语删除按钮补 aria-label；"翻译统计"更名"本页统计"
-- 测试 83 → 85（新增 popup 与 background 语言/引擎选项一致性锁定）
+
+- 新增划词开关，敏感站点暂停自动划词并说明原因。更新自动翻译名单操作提示，目标语言从 5 种扩展到 15 种。
+- 支持修改快捷键和深色浮层，修正错误图标，改进控件的无障碍标签和本页统计。
+
+- Added a selection toggle, disabled automatic selection on sensitive sites, clarified site controls, and expanded target languages from 5 to 15.
+- Added a shortcut settings link and dark overlays. Fixed error icons and improved accessibility labels and page statistics.
 
 ### v1.5.2
-- 隐私：敏感域名（邮箱/网银/本机/私网/内网/`file://`）默认不自动翻译，堵住 whitelist 模式与历史 `auto` 偏好等绕过路径；敏感站手动翻译不再静默记为长期自动外发
-- 可靠性：翻译代际令牌，「还原 / 切换语言」后丢弃在途结果，杜绝译文回冒；视口子树翻译用独立 touch 集合避免并发互相清空；熔断改为批级（间歇失败不再永远攒不到阈值）；IndexedDB 不可用时优雅降级
-- 性能：术语校对 `refineTranslation` 预编译短路正则，整页中文校对实测快 16~42x（行为零变化）
-- 重构：目标语言表（`LANGS`）与翻译引擎表（`ENGINE_REGISTRY`）改为单一真相源派生，消除 4 张语言表 / 6 处引擎元数据分散
-- 体验：付费引擎未配置 API Key 时弹提示（不再静默回退免费 Google）；LLM 提示词补全 ar/th/vi/pt-BR 等语言名；`translateBulk` 组内去重省重复请求
-- 测试：改为 `require` 真源码（不再测复制粘贴副本，曾因此漏过崩溃 bug），用例 29 → 83
-- 工程：统一行尾为 LF + `.gitattributes`；删除操作废弃 storage 键的死代码消息
+
+- 敏感站点保护优先于历史自动翻译偏好。还原或切换语言后丢弃旧请求结果。浏览器存储不可用时仍可继续翻译。
+- 预编译术语规则，统一语言和引擎配置，合并重复请求。缺少密钥时给出提示，回归测试改为调用实际源码。
+
+- Gave sensitive-site protection priority over saved preferences. Discarded stale responses after restore or language changes. Translation can continue when persistent storage is unavailable.
+- Precompiled glossary rules, centralized engine and language settings, removed duplicate requests, and added missing-key notices. Regression tests now exercise the implementation directly.
 
 ### v1.5.1
-- fetch 全链路 AbortController + 15s 超时取消，杜绝请求悬空
-- IDB 缓存升级 schema v2：`lastAccess` 字段 + 30 天过期 + 50 MB 上限
-- 缓存清理改用 `chrome.alarms`（daily + 写后一次性 alarm），SW 休眠也可靠
-- `SAVE/GET_ENGINE_CONFIG` 严格限定扩展页调用，content script 无法读写 API Key
-- `translatedAttrRefs` 加 WeakSet 去重 + 失效引用清理，SPA 长跑无内存泄漏
-- 子树翻译复用内存缓存，不再每次 dump 全量 IDB
-- Google Cloud / DeepL / 百度的术语校对改并行 (`Promise.all`)
-- `target_lang` / `engine` 强制白名单校验，API 错误响应不再透传细节
-- 自定义术语按内容签名删除，连点不再删错
-- 隐私政策补齐 9 引擎说明 + storage.sync 透明声明
-- manifest 补 `author` / `homepage_url` / `minimum_chrome_version`
+
+- 新增 15 秒请求超时和取消。缓存按最近访问时间清理，保留 30 天和约 50 MB 的限制，定时任务负责清理。
+- 限制引擎配置访问，校验语言和引擎，隐藏错误正文。优化动态页面的内存与缓存复用，支持并行术语校对，修复连续删除术语时的错删。
+
+- Added a 15-second timeout and request cancellation. Scheduled cleanup uses last access times, a 30-day retention period, and a cache budget of roughly 50 MB.
+- Restricted engine settings access, validated languages and engines, and hid error bodies. Improved memory and cache reuse on dynamic pages, parallelized glossary corrections, and fixed rapid deletion of glossary entries.
 
 ### v1.5.0
-- 翻译核心与 UI 大幅重构，新增 9 引擎（含 OpenAI / Claude / DeepL / 百度等）
-- 引入 IndexedDB 持久缓存与内存 LRU 双层缓存
-- 翻译模式（auto_all / whitelist / manual）与网站偏好
+
+- 重构翻译核心和弹窗，支持 9 个引擎、内存与 IndexedDB 两级缓存、三种翻译模式和网站偏好。
+- Reworked translation and the popup with nine engines, memory and IndexedDB caches, three translation modes, and site preferences.
 
 ### v1.2.2
-- 限流保护与自动重试
-- AI 术语表扩充至 420+
-- 修复并发翻译竞态
 
-## 🤝 Contributing
+- 增加限流保护和自动重试，扩充技术术语表，修复并发翻译问题。
+- Added rate-limit handling and retries, expanded the technical glossary, and fixed concurrent translation issues.
 
-Contributions welcome. PRs should keep `node tests/run-tests.js` green and follow the conventions in `CLAUDE.md`.
+</details>
 
-## 📄 License
+## 参与贡献 / Contributing
 
-MIT — see [LICENSE](LICENSE).
+欢迎通过 [Issues](https://github.com/XX888QM/clean-translate-extension/issues) 报告问题。请附上 Chrome 版本、复现步骤和预期结果，去除网页隐私内容与密钥。提交改动前请运行回归测试。
+
+Report problems in [Issues](https://github.com/XX888QM/clean-translate-extension/issues) with your Chrome version, steps to reproduce, and expected result. Remove private page content and credentials. Run the regression suite before submitting changes.
+
+## 许可 / License
+
+本项目采用 [MIT 许可证](LICENSE)。This project is licensed under the [MIT License](LICENSE).
