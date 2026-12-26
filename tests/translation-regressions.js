@@ -151,9 +151,11 @@ module.exports = async function runTranslationRegressions(it) {
         await buttons[0].click({ isTrusted: true });
         assert.equal(copied, '你好');
     });
-    await it('重新翻译返回与原文相同的结果时，要移除旧译文并保持可还原', () => {
+    await it('重译中切换双语，返回与原文相同的结果时仍移除旧译文并保持可还原', () => {
         content('globalThis.item = {nodeValue:"Hello"}; originalTextMap.set(item,"Hello"); applyTextToNode(item,"你好"); globalThis.items = new Map([["Hello",[item,{__isTitle:true,current:document.title,original:"Hello"}]]]);');
-        content('applyBatchTranslations({Hello:"Hello"}, items, new Map([[item, { current: item.nodeValue, original: "Hello" }]]), new Set())');
+        content('const snapshots = new Map([[item, { current: item.nodeValue, original: "Hello", translation: translatedTextMap.get(item) }]]); updateBilingualMode(true);');
+        assert.equal(ct.item.nodeValue, '你好\nHello');
+        content('applyBatchTranslations({Hello:"Hello"}, items, snapshots, new Set())');
         assert.equal(ct.item.nodeValue, 'Hello');
         assert.equal(ct.document.title, 'Hello');
     });
@@ -277,14 +279,15 @@ module.exports = async function runTranslationRegressions(it) {
     await it('popup 切换语言或引擎后不能残留旧完成状态和重试按钮', () => {
         const elements = new Map();
         const get = id => {
-            if (!elements.has(id)) elements.set(id, { value: '', style: {}, hidden: false, classList: { toggle() {} },
+            if (!elements.has(id)) elements.set(id, { value: '', style: {}, hidden: false, classList: { toggle() {} }, setAttribute: noop,
                 addEventListener(name, fn) { this[name] = fn; } });
             return elements.get(id);
         };
         const local = { get: (keys, cb) => cb({}), set: (items, cb) => cb?.() };
         vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8'), {
+            ...require('../site-policy.js'),
             document: { getElementById: get }, console, setTimeout, clearTimeout,
-            chrome: { runtime: { sendMessage: (msg, cb) => cb?.(), onMessage: event },
+            chrome: { runtime: { id: 'test', sendMessage: (msg, cb) => cb?.(), onMessage: event },
                 tabs: { query: (q, cb) => cb([]) }, storage: { local } },
         });
         for (const id of ['targetLangSelect', 'engineSelect']) {

@@ -117,6 +117,17 @@ module.exports = async function runBackupRegressions(it) {
         });
     }
 
+    await it('备用服务漏译第二行时不能用首行替换整个段落', async () => {
+        const worker = createWorker(({ url, text }) => url.hostname === primaryHost || text === 'Second line'
+            ? { ok: false, status: 503 } : jsonResponse(validTranslation('Première ligne')));
+        const result = await worker.batch('First line\nSecond line', 'fr');
+        assert.ok(worker.calls.some(call => call.url.hostname === backupHost));
+        assert.equal(result.success, false);
+        assert.deepEqual(Object.keys(result.results), []);
+        assert.deepEqual(Object.keys(result.sources), []);
+        assert.deepEqual(Object.keys(result.cacheableResults), []);
+    });
+
     for (const [label, data] of [
         ['HTTP 200 正文含 403', { ...validTranslation('看起来像译文'), responseStatus: 403 }],
         ['空白译文', validTranslation(' \n\t')],

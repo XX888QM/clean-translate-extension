@@ -4,7 +4,7 @@
 
 # YX 纯净网页翻译 · YX Clean Translator
 
-[中文](#中文) · [English](#english) · [Chrome Web Store](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) · [下载 ZIP / Download ZIP · v1.5.9](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.9/YX-Clean-Translator-v1.5.9.zip) · [MIT](LICENSE)
+[中文](#中文) · [English](#english) · [Chrome Web Store](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) · [下载 ZIP / Download ZIP · v1.6.0](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.6.0/YX-Clean-Translator-v1.6.0.zip) · [MIT](LICENSE)
 
 ## 中文
 
@@ -13,7 +13,7 @@
 ### 安装
 
 - **商店安装**　打开 [Chrome 应用商店](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm)，点击「添加至 Chrome」。适合需要自动更新的用户。
-- **手动安装**　下载 [v1.5.9 扩展包](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.9/YX-Clean-Translator-v1.5.9.zip)，可在[发布页](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.9)核对校验值。解压后打开 `chrome://extensions/`，启用「开发者模式」，点击「加载已解压的扩展程序」，选择**直接包含 `manifest.json` 的文件夹**。保留这个文件夹，手动安装的版本需要自行更新。
+- **手动安装**　下载 [v1.6.0 扩展包](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.6.0/YX-Clean-Translator-v1.6.0.zip)，可在[发布页](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.6.0)核对校验值。解压后打开 `chrome://extensions/`，启用「开发者模式」，点击「加载已解压的扩展程序」，选择**直接包含 `manifest.json` 的文件夹**。保留这个文件夹，手动安装的版本需要自行更新。
 
 需要 Chrome 102 或更高版本。主分支可能包含商店版尚未发布的改动。
 
@@ -23,7 +23,8 @@
 | --- | --- |
 | 翻译当前页 | 点击「翻译当前页面」或按 `Alt+T`。按 `Alt+R` 还原原文。快捷键冲突时，点击弹窗底部的「修改」。 |
 | 对照阅读 | 开启「双语对照模式」。已有译文会立即重排，无需重新请求。悬停在译文上也能查看原文。 |
-| 只翻译一句 | 选中 2–500 个字符，或选中后右键点击「翻译选中文本」。可以复制译文，也可以对比所选引擎和 Google 免费翻译的结果。 |
+| 按需翻译选中文字 | 在「划词翻译」选择“点击「译」翻译”。选中 2–500 个字符后，点「译」才发起划词翻译。换选区、复制或按 Esc 会收起按钮。 |
+| 只翻译一段 | 在正文上右键选择「翻译本段」，无需先选中文字。译文会显示在可复制的浮层里，原文和链接保持不变。单段最多 20,000 个字符。 |
 | 只让部分网站自动翻译 | 将模式设为 **仅翻译标「自动」的网站**，在目标网站点击「自动」。在「网站偏好列表」中修改或清除记录。 |
 | 精译一段文字 | 先在弹窗中保存语言模型服务的密钥。悬停在译文上，点击「精译本段」，选择该服务，预览后再决定是否替换。 |
 | 修正反复出现的错译 | 在划词结果中点击「纠错并记住术语」。保存后点击「重新翻译」绕过旧缓存。术语校对仅用于中文译文。 |
@@ -40,7 +41,7 @@
 
 ### 隐私与设置
 
-- 整页翻译默认手动启动。**划词翻译默认开启**，普通网页上选中的文字可能发给翻译服务，可在弹窗单独关闭。敏感站点和设为「从不」的网站会停用自动整页、自动划词和动态翻译。
+- 整页翻译默认手动启动。划词可选「选中即翻译」“点击「译」翻译”或「关闭」。新安装默认选中即翻译，升级保留原开关设置。敏感站点和设为「从不」的网站不会自动翻译或显示「译」按钮。关闭划词后仍可右键选择「翻译选中文本」或「翻译本段」。
 - 文本直接发给翻译服务。划词对比或失败重试时，Google 免费翻译或 MyMemory 也可能收到文本。扩展跳过输入框和可编辑区域，但网页正文仍可能包含个人信息。
 - 密钥只保存在本机，仅发送给对应服务。自定义术语可通过 Chrome 同步到 Google 账号。缓存保存在本地，导出的缓存文件含原文和译文。详见[隐私政策](PRIVACY_POLICY.md)。
 
@@ -53,7 +54,7 @@ Translate a page, look up a selected sentence, or read the original and translat
 ### Install
 
 - **Chrome Web Store** · Open the [store listing](https://chromewebstore.google.com/detail/okfdjffkhcmpffhomalofdpaknnpjjbm) and click **Add to Chrome** for automatic updates.
-- **Manual install** · Download the [v1.5.9 extension ZIP](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.5.9/YX-Clean-Translator-v1.5.9.zip) and verify its SHA-256 hash on the [release page](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.5.9). Extract the ZIP, open `chrome://extensions/`, enable **Developer mode**, and click **Load unpacked**. Select the **folder that directly contains `manifest.json`**. Keep that folder in place and update it manually.
+- **Manual install** · Download the [v1.6.0 extension ZIP](https://github.com/XX888QM/clean-translate-extension/releases/download/v1.6.0/YX-Clean-Translator-v1.6.0.zip) and verify its SHA-256 hash on the [release page](https://github.com/XX888QM/clean-translate-extension/releases/tag/v1.6.0). Extract the ZIP, open `chrome://extensions/`, enable **Developer mode**, and click **Load unpacked**. Select the **folder that directly contains `manifest.json`**. Keep that folder in place and update it manually.
 
 Requires Chrome 102 or later. The main branch may include changes that have yet to reach the store.
 
@@ -65,7 +66,8 @@ The popup uses Chinese labels. The table shows what to click.
 | --- | --- |
 | Translate or restore a page | Click **翻译当前页面** or press `Alt+T`. Press `Alt+R` to restore the original. Click **修改** at the bottom of the popup to change shortcuts. |
 | Read both languages | Turn on **双语对照模式**. Existing translations appear alongside the originals without another request. You can also hover over a translation to see the source. |
-| Translate a sentence | Select 2–500 characters. To translate the selection manually, right-click and choose **翻译选中文本**. Copy the result or compare your chosen engine with Google Translate. |
+| Translate on click | In **划词翻译**, choose **点击「译」翻译**. Select 2–500 characters, then click **译** to send the selection. Copy the selection, change it, or press Esc to dismiss the button. |
+| Translate one paragraph | Right-click the paragraph and choose **翻译本段**. You can copy the result from the popup. The page and its links stay intact. The limit is 20,000 characters per paragraph. |
 | Translate only certain sites automatically | Choose **仅翻译标「自动」的网站**, then click **自动** on each site. Manage or clear saved choices under **网站偏好列表**. |
 | Refine one paragraph | Save an API key for a language model service in the popup. Hover over the translation, click **精译本段**, choose that service, and preview the result before applying it. |
 | Fix a recurring mistranslation | Click **纠错并记住术语** in a selection result. Save the correction and click **重新翻译** to bypass cached translations. Glossary corrections apply to Chinese output only. |
@@ -82,7 +84,7 @@ Click **重试未完成内容** to retry only the parts that failed. When Google
 
 ### Privacy and settings
 
-- Full-page translation starts manually by default. **Selection translation is on by default.** Selecting text on a regular page may send it to a translation service. Turn it off with **划词翻译**. Sensitive sites and sites set to **从不** disable automatic page, selection, and dynamic translation.
+- Full-page translation starts manually by default. Choose automatic selection translation, click to translate, or off. New installations default to automatic selection translation. Updates preserve your previous choice. Sensitive sites and sites marked **从不** disable automatic translation and the **译** button. Right-click commands for a selection or paragraph remain available when selection translation is off.
 - The extension sends text directly to translation providers. Comparison and retries may also send text to Google Translate (Free) or MyMemory. The extension skips input fields and editable areas. Ordinary page text can still contain personal information.
 - Keys stay on your device and go only to the corresponding provider. Chrome Sync can sync custom glossary entries to your Google account. The local cache and its exported files contain source text and translations. See the [privacy policy](PRIVACY_POLICY.md).
 
@@ -123,7 +125,7 @@ node tests/browser-regressions.js
 | --- | --- | --- |
 | `activeTab` | 操作当前标签页 | Work with the active tab |
 | `storage` | 保存设置、密钥和术语 | Store preferences, credentials, and glossary entries |
-| `contextMenus` | 添加整页与划词翻译菜单 | Add page and selection commands to the context menu |
+| `contextMenus` | 添加整页、段落和划词翻译菜单 | Add page, paragraph, and selection commands to the context menu |
 | `alarms` | 定期清理缓存 | Schedule cache cleanup |
 | `<all_urls>` | 在允许的网页上加载内容脚本 | Load the content script on eligible pages |
 
@@ -134,6 +136,16 @@ The extension reads from memory and IndexedDB on demand. Cleanup removes entries
 ## Changelog
 
 [更新记录 / Releases](https://github.com/XX888QM/clean-translate-extension/releases) · [中文](#中文) · [English](#english)
+
+### v1.6.0
+
+- 新增点击「译」才发起划词翻译的模式，以及右键「翻译本段」。两种方式均可使用默认免费引擎。
+- 保护隐藏文字、编辑区和已设为「从不」的网站。网页更换正文后，悬停查看原文和划词翻译仍可用。
+- 改进残缺译文检测、缓存导入、术语校对和多窗口设置保存。术语表支持键盘操作。
+
+- Added click-to-translate and a paragraph command in the context menu. Both work with the default free engine.
+- Improved handling of hidden content, editable areas, and sites marked **从不**. Hover and selection tools keep working when a page replaces its body.
+- Improved detection of incomplete translations, cache imports, glossary corrections, and settings saved across windows. The glossary is now keyboard accessible.
 
 ### v1.5.9
 

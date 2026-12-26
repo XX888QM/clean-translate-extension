@@ -145,7 +145,7 @@ function injectHoverTooltipStyles() {
 // 显示原文提示浮层
 function showOriginalTooltip(text, x, y, node) {
     injectHoverTooltipStyles();
-    if (!hoverTooltip) {
+    if (!hoverTooltip?.isConnected) {
         hoverTooltip = document.createElement('div');
         hoverTooltip.id = 'yx-hover-tooltip';
         hoverTooltip.dataset.yxUi = '';
@@ -191,10 +191,10 @@ function hideOriginalTooltip() {
 }
 
 function initHoverOriginal() {
-    document.body.addEventListener('mouseenter', e => {
+    document.addEventListener('mouseenter', e => {
         if (!isTranslated) return;
         const target = e.target;
-        if (!target || target.nodeType !== Node.ELEMENT_NODE || target.closest?.('[data-yx-ui]')) return;
+        if (!target || target === document.documentElement || target.nodeType !== Node.ELEMENT_NODE || target.closest?.('[data-yx-ui]')) return;
         const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
         let node;
         while ((node = walker.nextNode())) {
@@ -211,7 +211,7 @@ function initHoverOriginal() {
             }
         }, 1000);
     }, true);
-    document.body.addEventListener('mouseleave', e => {
+    document.addEventListener('mouseleave', e => {
         if (e.target?.closest?.('[data-yx-ui]') || hoverTooltip?.contains(e.relatedTarget)) return;
         if (e.target?.contains?.(e.relatedTarget)) return;
         if (hoverTimer) clearTimeout(hoverTimer);
@@ -286,6 +286,25 @@ function injectSelectionPopupStyles() {
     const style = document.createElement('style');
     style.id = 'yx-selection-popup-style';
     style.textContent = `
+      #yx-selection-trigger {
+        all: initial;
+        position: fixed;
+        z-index: 2147483647;
+        box-sizing: border-box;
+        width: 32px;
+        height: 32px;
+        border: 1px solid #fff;
+        border-radius: 8px;
+        background: #1967d2;
+        color: #fff;
+        box-shadow: 0 2px 8px rgba(0,0,0,.2);
+        text-align: center;
+        font: 600 15px/30px system-ui, sans-serif;
+        cursor: pointer;
+        user-select: none;
+      }
+      #yx-selection-trigger:hover { background: #174ea6; }
+      #yx-selection-trigger:focus-visible { outline: 2px solid #1967d2; outline-offset: 2px; }
       #yx-selection-popup {
         position: fixed;
         z-index: 2147483647;
@@ -331,6 +350,13 @@ function injectSelectionPopupStyles() {
       #yx-selection-popup .yx-popup-result {
         word-break: break-word;
       }
+      #yx-selection-popup .yx-paragraph-card .yx-result-text {
+        max-height: max(60px, calc(100vh - 140px));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      #yx-selection-popup .yx-paragraph-card > button { display: inline-block; width: auto; min-width: 0; }
+      #yx-selection-popup button + button { margin-inline-start: 8px; }
       #yx-selection-popup button {
         border: 1px solid #dadce0;
         border-radius: 5px;
@@ -346,8 +372,8 @@ function injectSelectionPopupStyles() {
       #yx-selection-popup input, #yx-selection-popup select { display: block; width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: transparent; border: 1px solid #dadce0; border-radius: 5px; padding: 5px; margin: 4px 0 8px; }
       #yx-selection-popup .yx-popup-result { white-space: pre-wrap; }
       #yx-selection-popup .yx-popup-engine-label {
-        font-size: 11px;
-        color: #1a73e8;
+        font-size: 12px;
+        color: #185abc;
         font-weight: 500;
         margin-bottom: 2px;
       }
@@ -357,12 +383,17 @@ function injectSelectionPopupStyles() {
       }
       #yx-selection-popup .yx-popup-original {
         font-size: 12px;
-        color: #888;
+        color: #5f6368;
+        overflow-wrap: anywhere;
         margin-top: 6px;
         padding-top: 6px;
         border-top: 1px solid #eee;
       }
       @media (prefers-color-scheme: dark) {
+        #yx-selection-trigger { background: #8ab4f8; color: #202124; border-color: #3c4043; }
+        #yx-selection-trigger:hover { background: #aecbfa; }
+        #yx-selection-trigger:focus-visible { outline-color: #8ab4f8; }
+        #yx-selection-popup .yx-popup-engine-label { color: #8ab4f8; }
         #yx-selection-popup {
           background: #292a2d;
           color: #e8eaed;
@@ -383,6 +414,9 @@ function injectSelectionPopupStyles() {
 let selectionPopup = null;
 let selectionPopupTimeout = null;
 let selectionRequestId = 0;
+let selectionTrigger = null;
+let pendingSelection = null;
+let paragraphTarget = null;
 let selectionAnchor = { x: 12, y: 12 };
 let refinementSession = null;
 
@@ -399,7 +433,7 @@ function prepareSelectionPopup(x, y, label) {
     hideSelectionPopup();
     injectSelectionPopupStyles();
 
-    if (!selectionPopup) {
+    if (!selectionPopup?.isConnected) {
         selectionPopup = document.createElement('div');
         selectionPopup.id = 'yx-selection-popup';
         selectionPopup.dataset.yxUi = '';
@@ -411,6 +445,7 @@ function prepareSelectionPopup(x, y, label) {
     selectionPopup.setAttribute('aria-label', label);
     selectionPopup.hidden = false;
     selectionPopup.textContent = '';
+    selectionPopup.scrollTop = 0;
     selectionAnchor = { x: x - window.scrollX, y: y - window.scrollY };
     requestAnimationFrame(() => {
         if (!selectionPopup.hidden) selectionPopup.classList.add('show');
@@ -434,6 +469,10 @@ function showSelectionPopup(text, x, y) {
 
 function hideSelectionPopup() {
     cancelRequests('selection');
+    selectionTrigger?.remove();
+    selectionTrigger = null;
+    pendingSelection = null;
+    paragraphTarget = null;
     clearTimeout(selectionPopupTimeout);
     selectionPopupTimeout = null;
     selectionRequestId++;
@@ -454,6 +493,7 @@ function appendEngineResult(container, engineName, translatedText, error, origin
     label.textContent = sourceName ? '实际来源：' + sourceName + (sourceName !== engineName ? '（所选：' + engineName + '）' : '') : engineName;
     wrapper.appendChild(label);
     const content = document.createElement('div');
+    content.className = 'yx-result-text';
     if (error) {
         content.style.color = '#d93025';
         content.textContent = '翻译失败: ' + error;
@@ -466,7 +506,8 @@ function appendEngineResult(container, engineName, translatedText, error, origin
         copy.type = 'button';
         copy.textContent = '复制译文';
         copy.setAttribute('aria-label', '复制' + engineName + '译文');
-        copy.addEventListener('click', async () => {
+        copy.addEventListener('click', async event => {
+            if (!event.isTrusted) return;
             try {
                 await navigator.clipboard.writeText(translatedText);
                 copy.textContent = '已复制';
@@ -479,6 +520,7 @@ function appendEngineResult(container, engineName, translatedText, error, origin
         if (originalText) appendCorrectionEditor(wrapper, originalText, translatedText);
     }
     container.appendChild(wrapper);
+    return wrapper;
 }
 
 // 仅展示本地固定提示，不把供应商正文或传输异常直接显示在网页上。
@@ -813,7 +855,7 @@ function summarizeTranslationSources(sources) {
 
 function automaticBlocked(settings) {
     const { hostname, protocol } = window.location;
-    return isSensitiveHost(hostname, protocol) || settings.site_preferences?.[hostname] === 'never';
+    return isSensitiveHost(hostname, protocol) || sitePreferenceForHost(settings.site_preferences, hostname) === 'never';
 }
 
 function isChineseTarget(targetLang) {
@@ -821,7 +863,7 @@ function isChineseTarget(targetLang) {
 }
 
 // 输入框的选区在浏览器中可能指向外层文档，因此还要检查焦点、事件路径及选区内部。
-const EDITABLE_SELECTOR = 'input, textarea, [contenteditable]:not([contenteditable="false" i])';
+const EDITABLE_SELECTOR = 'input, textarea, [role="textbox" i], [contenteditable]:not([contenteditable="false" i])';
 function isPrivateSelectionTarget(element) {
     return element?.isContentEditable || element?.closest?.(EDITABLE_SELECTOR + ', [data-yx-ui]');
 }
@@ -830,24 +872,227 @@ function readPageSelection(requestedText) {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount !== 1 || selection.isCollapsed ||
         isPrivateSelectionTarget(document.activeElement)) return null;
+    const text = selection.toString().trim();
+    const outsideLimit = text.length < 2 || text.length > 500;
+    if (outsideLimit && (!text || text !== requestedText)) return null;
     const range = selection.getRangeAt(0);
     const container = range.commonAncestorContainer;
     const parent = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
     if (!parent || isPrivateSelectionTarget(parent) || !isVisibleArea(parent)) return null;
     if (container.nodeType === Node.ELEMENT_NODE) {
-        for (const element of parent.querySelectorAll(EDITABLE_SELECTOR + ', [data-yx-ui]')) {
-            if (range.intersectsNode(element)) return null;
+        const visibility = new WeakMap();
+        const walker = document.createTreeWalker(parent, NodeFilter.SHOW_ELEMENT, {
+            acceptNode: element => range.intersectsNode(element) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+        });
+        let element;
+        while ((element = walker.nextNode())) {
+            if (isPrivateSelectionTarget(element) || (!isVisibleArea(element, visibility) && element.textContent.trim())) return null;
         }
     }
-    const text = selection.toString().trim();
-    if (text.length < 2 || text.length > 500) {
-        if (text && text === requestedText) showToast('请选中 2–500 个字符再翻译', 'error');
+    if (outsideLimit) {
+        showToast('请选中 2–500 个字符再翻译', 'error');
         return null;
     }
     return { text, range };
 }
 
+function currentPendingSelection() {
+    if (!pendingSelection) return null;
+    const selected = readPageSelection();
+    if (!selected || selected.text !== pendingSelection.text) return null;
+    const range = selected.range;
+    return range.startContainer === pendingSelection.start && range.startOffset === pendingSelection.from &&
+        range.endContainer === pendingSelection.end && range.endOffset === pendingSelection.to ? selected : null;
+}
+
+function showSelectionTrigger(range, requestId) {
+    injectSelectionPopupStyles();
+    const bounds = range.getBoundingClientRect();
+    const lines = Array.from(range.getClientRects());
+    const rect = lines.at(-1) || bounds;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'yx-selection-trigger';
+    button.dataset.yxUi = '';
+    button.textContent = '译';
+    button.title = '翻译选中文字';
+    button.setAttribute('aria-label', button.title);
+    const center = (rect.top + rect.bottom) / 2;
+    const caret = document.caretRangeFromPoint?.(rect.right + 30, center)?.getBoundingClientRect();
+    const x = Math.max(6, Math.min(rect.right - 16, window.innerWidth - 38));
+    const y = Math.max(6, Math.min(center - 16, window.innerHeight - 38));
+    const choices = [[x, bounds.bottom + 6], [x, bounds.top - 38], [bounds.left - 40, y], [bounds.right + 8, y]];
+    if (caret && caret.left <= rect.right + 3 && caret.top <= center && caret.bottom >= center) {
+        choices.unshift([rect.right + 8, y]);
+    }
+    const [left, top] = choices.find(([l, t]) => l >= 6 && l + 38 <= window.innerWidth &&
+        t >= 6 && t + 38 <= window.innerHeight && !lines.some(line =>
+            l < line.right && l + 32 > line.left && t < line.bottom && t + 32 > line.top)) || [x, 6];
+    button.style.left = left + 'px';
+    button.style.top = top + 'px';
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', async event => {
+        if (!event.isTrusted || button.disabled || button !== selectionTrigger || !chrome.runtime?.id) return;
+        button.disabled = true;
+        try {
+            const settings = await chrome.storage.local.get(['selection_translate_mode', 'selection_translate_enabled', 'site_preferences']);
+            if (requestId !== selectionRequestId) return;
+            const current = currentPendingSelection();
+            if (!button.isConnected || !current || resolveSelectionMode(settings) !== 'click' || automaticBlocked(settings)) {
+                hideSelectionPopup();
+                return;
+            }
+            const anchor = button.getBoundingClientRect();
+            showSelectionPopup(current.text, anchor.left + window.scrollX, anchor.bottom + window.scrollY);
+        } catch {
+            if (requestId !== selectionRequestId) return;
+            hideSelectionPopup();
+            showToast('无法读取划词设置，请重试', 'error');
+        }
+    });
+    selectionTrigger = button;
+    document.body.appendChild(button);
+}
+
+const PARAGRAPH_STOP = 'ul,ol,hr,table,main,aside,header,footer,nav,form,button,select,[role="textbox"]';
+
+function isParagraphBlock(element) {
+    return element.matches('p,li,blockquote,h1,h2,h3,h4,h5,h6,dt,dd,td,th,figcaption,summary,[role="paragraph"],div,article,section') ||
+        ['block', 'list-item', 'table-cell', 'flow-root', 'grid', 'flex'].includes(window.getComputedStyle(element).display);
+}
+
+function paragraphText(root, anchor, offset) {
+    const visibility = new WeakMap();
+    if (!root?.isConnected || !anchor || !root.contains(anchor) || !isAllowedArea(root, visibility)) return '';
+    let source = '';
+    let hit = -1;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+            if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+            if (!isAllowedArea(node, visibility)) return NodeFilter.FILTER_REJECT;
+            if (node.matches(PARAGRAPH_STOP) || isParagraphBlock(node)) {
+                source += '\n\n';
+                return NodeFilter.FILTER_REJECT;
+            }
+            return node.tagName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        }
+    });
+    let node;
+    while ((node = walker.nextNode())) {
+        if (node.nodeType !== Node.TEXT_NODE) {
+            source += '\n';
+            continue;
+        }
+        const text = currentSource(node);
+        const preserve = /pre|break-spaces/.test(window.getComputedStyle(node.parentElement).whiteSpace);
+        if (node === anchor) {
+            if (preserve && text !== node.nodeValue && paragraphAt(text, -1) === '') return '';
+            hit = source.length + (preserve ? Math.min(offset, text.length) : 0);
+        }
+        source += preserve ? text : text.replace(/[ \t\r\n\f]+/g, ' ');
+        if (hit >= 0 && source.length - hit > MAX_TRANSLATION_BATCH_CHARS) break;
+    }
+    return paragraphAt(source, hit);
+}
+
+function paragraphAt(source, hit) {
+    const boundary = /(?:\r\n|\r(?!\n)|[\n\u2028])(?:[ \t]*(?:\r\n|\r(?!\n)|[\n\u2028]))+|\u2029/g;
+    let start = 0;
+    let end = source.length;
+    if (hit < 0) {
+        const only = source.trim();
+        if (boundary.test(only)) return '';
+        return only.length > MAX_TRANSLATION_BATCH_CHARS ? null : only;
+    }
+    for (const match of source.matchAll(boundary)) {
+        if (hit <= match.index) {
+            end = match.index;
+            break;
+        }
+        start = match.index + match[0].length;
+        if (hit < start) return '';
+    }
+    const paragraph = source.slice(start, end).trim();
+    return paragraph.length > MAX_TRANSLATION_BATCH_CHARS ? null : paragraph;
+}
+
+function rememberParagraph(event) {
+    paragraphTarget = null;
+    if (!chrome.runtime?.id || !event.isTrusted || event.composedPath().some(isPrivateSelectionTarget)) return;
+    const target = event.target;
+    if (!target?.closest || target.closest('button,select,[role="textbox"]') || !isAllowedArea(target)) return;
+    let root = target;
+    while (root && !root.matches(PARAGRAPH_STOP) && !isParagraphBlock(root)) root = root.parentElement;
+    if (!root || root === document.body || root === document.documentElement || root.matches(PARAGRAPH_STOP)) return;
+    const range = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+    const hit = range?.startContainer;
+    const anchor = hit?.nodeType === Node.TEXT_NODE && target.contains(hit) ? hit : target;
+    const offset = anchor === hit ? range.startOffset : 0;
+    paragraphTarget = {
+        root: new WeakRef(root), anchor: new WeakRef(anchor), offset, text: paragraphText(root, anchor, offset),
+        x: event.clientX, y: event.clientY, time: Date.now()
+    };
+}
+
+async function translateParagraph() {
+    const target = paragraphTarget;
+    paragraphTarget = null;
+    const root = target?.root.deref();
+    if (!root || Date.now() - target.time > 60000 || target.text === '') {
+        showToast('请在要翻译的正文段落上点击右键', 'error');
+        return;
+    }
+    if (target.text === null) {
+        showToast('本段超过 20000 个字符，请选择较短段落', 'error');
+        return;
+    }
+    const bounds = root.getBoundingClientRect();
+    const y = bounds.bottom + 140 < window.innerHeight ? bounds.bottom : target.y;
+    prepareSelectionPopup(target.x + window.scrollX, y + window.scrollY, '本段翻译');
+    const requestId = selectionRequestId;
+    const status = document.createElement('div');
+    status.className = 'yx-popup-loading';
+    status.setAttribute('role', 'status');
+    status.textContent = '正在翻译本段…';
+    selectionPopup.appendChild(status);
+    appendPopupClose(selectionPopup);
+    positionSelectionPopup();
+    const current = () => requestId === selectionRequestId && paragraphText(root, target.anchor.deref(), target.offset) === target.text;
+    let failure = '本段翻译失败，请重试';
+    try {
+        const settings = await chrome.storage.local.get(['target_lang', 'translate_engine']);
+        const parts = splitTranslationText(target.text);
+        const texts = [...new Set(parts.map(part => part.trim()).filter(Boolean))];
+        const response = await sendMessageWithRetry({
+            type: 'TRANSLATE_TEXT_BATCH', texts,
+            targetLang: settings.target_lang || 'zh-CN', engine: settings.translate_engine || 'google_free'
+        }, 2, current, 'selection');
+        if (requestId !== selectionRequestId) return;
+        if (!current()) {
+            failure = '段落内容已变化，请重新右键翻译';
+            throw new Error(failure);
+        }
+        if (!response?.success) {
+            failure = translationProblem(response?.failureCode);
+            throw new Error(failure);
+        }
+        failure = '未取得完整译文，请重新右键翻译';
+        const [translation] = buildRefinementPreview([{ parts }], response.results);
+        const sources = new Set(texts.map(text => translationSourceName(response.sources?.[text])));
+        selectionPopup.textContent = '';
+        const card = appendEngineResult(selectionPopup, '本段翻译 · ' + [...sources].join('、'), translation);
+        card.classList.add('yx-paragraph-card');
+        appendPopupClose(card);
+    } catch {
+        if (requestId !== selectionRequestId) return;
+        status.className = 'yx-popup-result';
+        status.textContent = failure;
+    }
+    positionSelectionPopup();
+}
+
 function initSelectionTranslate() {
+    document.addEventListener('contextmenu', rememberParagraph, true);
     document.addEventListener('mouseup', (e) => {
         if (!chrome.runtime?.id || !e.isTrusted || e.button !== 0 ||
             e.composedPath().some(isPrivateSelectionTarget)) return;
@@ -855,27 +1100,40 @@ function initSelectionTranslate() {
         if (isSensitiveHost(window.location.hostname, window.location.protocol)) return;
         const selected = readPageSelection();
         if (!selected) return;
+        const { startContainer: start, startOffset: from, endContainer: end, endOffset: to } = selected.range;
+        pendingSelection = { text: selected.text, start, from, end, to };
         const requestId = selectionRequestId;
         selectionPopupTimeout = setTimeout(async () => {
             if (!chrome.runtime?.id || requestId !== selectionRequestId) return;
             try {
-                const settings = await chrome.storage.local.get(['selection_translate_enabled', 'site_preferences', 'target_lang']);
-                if (requestId !== selectionRequestId || !shouldHandleSelectionMouseup(
-                    e, settings.selection_translate_enabled !== false, automaticBlocked(settings))) return;
-                const current = readPageSelection();
-                if (!current || current.text !== selected.text) return;
+                const settings = await chrome.storage.local.get(['selection_translate_mode', 'selection_translate_enabled', 'site_preferences', 'target_lang']);
+                if (requestId !== selectionRequestId) return;
+                const mode = resolveSelectionMode(settings);
+                if (!shouldHandleSelectionMouseup(e, mode !== 'off', automaticBlocked(settings))) return;
+                const current = currentPendingSelection();
+                if (!current) return;
+                if (mode === 'click') return showSelectionTrigger(current.range, requestId);
                 if (isChineseTarget(settings.target_lang) && /^[\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef]+$/.test(current.text)) return;
                 const rect = current.range.getBoundingClientRect();
                 showSelectionPopup(current.text, rect.left + window.scrollX, rect.bottom + window.scrollY);
             } catch {
                 // 设置或选区读取失败时不自动发送。
+            } finally {
+                if (requestId === selectionRequestId && !selectionTrigger) pendingSelection = null;
             }
         }, 200);
     });
 
+    document.addEventListener('selectionchange', () => {
+        if (pendingSelection && !currentPendingSelection()) hideSelectionPopup();
+    });
+    document.addEventListener('copy', () => {
+        if (pendingSelection) hideSelectionPopup();
+    }, true);
+
     // 点击其他地方隐藏气泡
     document.addEventListener('mousedown', (e) => {
-        if (selectionPopup && !selectionPopup.contains(e.target)) {
+        if (e.target !== selectionTrigger && !selectionPopup?.contains(e.target)) {
             hideSelectionPopup();
         }
     });
@@ -1022,8 +1280,8 @@ function cancelRequests(scope) {
     }
 }
 
-async function sendMessageWithRetry(message, maxRetries = 2, isCurrent = null) {
-    const scope = message.type === 'TRANSLATE_TEXT_BATCH' ? 'page' :
+async function sendMessageWithRetry(message, maxRetries = 2, isCurrent = null, batchScope = 'page') {
+    const scope = message.type === 'TRANSLATE_TEXT_BATCH' ? batchScope :
         ['TRANSLATE_COMPARE', 'REFINE_TEXT'].includes(message.type) ? 'selection' : null;
     if (!scope) return sendWithRetry(message, maxRetries, isCurrent);
     const jobId = ++nextJobId;
@@ -1081,7 +1339,7 @@ const MAX_PENDING_NODES = 100; // MutationObserver 最大待处理节点数
 
 function resolveTranslateMode(mode, legacyEnabled) {
     if (mode === 'auto_all' || mode === 'whitelist' || mode === 'manual') return mode;
-    return legacyEnabled === true ? 'auto_all' : 'manual';
+    return mode === undefined && legacyEnabled === true ? 'auto_all' : 'manual';
 }
 
 function shouldHandleSelectionMouseup(event, enabled, sensitive) {
@@ -1263,7 +1521,7 @@ function isVisibleArea(element, memo = new WeakMap()) {
 }
 
 const IGNORED_SELECTOR = Array.from(IGNORED_TAGS, tag => tag.toLowerCase()).join(',') +
-    ',[data-yx-ui],[contenteditable]:not([contenteditable="false" i])';
+    ',[data-yx-ui],' + EDITABLE_SELECTOR;
 
 function isAllowedArea(element, memo) {
     return !!element && !element.isContentEditable && !element.closest?.(IGNORED_SELECTOR) &&
@@ -1528,7 +1786,7 @@ async function _doTranslation(root = document.body, touchedKeys = new Set(), isD
         for (const node of getTextNodes(subtree, visibility)) {
             if (snapshots.has(node) || (isDynamic && renderedTextMap.get(node) === node.nodeValue)) continue;
             const original = currentSource(node);
-            snapshots.set(node, { original, current: node.nodeValue, parent: node.parentNode });
+            snapshots.set(node, { original, current: node.nodeValue, parent: node.parentNode, translation: translatedTextMap.get(node) });
             add(original.trim(), node);
         }
         for (const item of getTranslatableAttrs(subtree, targetLang, visibility)) {
@@ -1734,6 +1992,7 @@ function isCurrentItem(item, snapshots, visibility) {
     }
     const snapshot = snapshots.get(item);
     if (!snapshot || item.isConnected === false || item.parentNode !== snapshot.parent) return false;
+    if (translatedTextMap.get(item) !== snapshot.translation) return false;
     // 允许同一原文在等待期间切换双语排版，不能覆盖网站自己的更新。
     if (item.nodeValue !== snapshot.current &&
         (renderedTextMap.get(item) !== item.nodeValue || originalTextMap.get(item) !== snapshot.original)) return false;
@@ -1797,6 +2056,11 @@ function enableAutoTranslate() {
             pendingNodes.add(node);
         };
         for (const mutation of mutations) {
+            if (mutation.type === 'attributes' && TRANSLATABLE_ATTRS.includes(mutation.attributeName)) {
+                const { target, attributeName } = mutation;
+                const value = target.getAttribute(attributeName);
+                if (!value || value === originalAttrMap.get(target)?.[attributeName]?.rendered) continue;
+            }
             if (mutation.type === 'characterData' || mutation.type === 'attributes') add(mutation.target);
             else mutation.addedNodes.forEach(add);
         }
@@ -1806,7 +2070,7 @@ function enableAutoTranslate() {
     observer = session;
     observer.observe(document.body, {
         childList: true, characterData: true, subtree: true,
-        attributeFilter: ['open', 'hidden', 'aria-hidden', 'style', 'class']
+        attributeFilter: ['open', 'hidden', 'aria-hidden', 'style', 'class', ...TRANSLATABLE_ATTRS]
     });
 }
 
@@ -1916,9 +2180,10 @@ function canAutoTranslate(settings) {
     const { hostname, protocol } = window.location;
     return shouldAutoTranslate(
         resolveTranslateMode(settings.translate_mode, settings.auto_translate_enabled),
-        settings.site_preferences?.[hostname],
+        sitePreferenceForHost(settings.site_preferences, hostname),
         Array.isArray(settings.whitelist_domains) && settings.whitelist_domains.includes(hostname),
-        Array.isArray(settings.excluded_domains) && settings.excluded_domains.includes(hostname),
+        Array.isArray(settings.excluded_domains) && (settings.excluded_domains.includes(hostname) ||
+            settings.excluded_domains.includes(alternateSiteHost(hostname))),
         isSensitiveHost(hostname, protocol)
     );
 }
@@ -1983,6 +2248,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     } else if (request.type === 'RESTORE_ORIGINAL') {
         restoreOriginal();
         sendResponse({ status: 'restored' });
+    } else if (request.type === 'TRANSLATE_PARAGRAPH') {
+        if (sender?.id !== chrome.runtime.id || sender.tab) return;
+        translateParagraph();
+        sendResponse({ status: 'ok' });
     } else if (request.type === 'TRANSLATE_SELECTION') {
         // 右键菜单触发的选中文本翻译
         const text = typeof request.text === 'string' ? request.text.trim() : '';
@@ -2003,17 +2272,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !chrome.runtime?.id) return;
     if (changes.cache_generation) syncCacheGeneration(changes.cache_generation.newValue);
-    if (changes.selection_translate_enabled?.newValue === false) hideSelectionPopup();
+    if (changes.selection_translate_enabled || changes.selection_translate_mode) hideSelectionPopup();
     const siteChange = changes.site_preferences;
     const host = window.location?.hostname;
-    const changedHere = siteChange && siteChange.oldValue?.[host] !== siteChange.newValue?.[host];
+    const newlyBlocked = siteChange && sitePreferenceForHost(siteChange.newValue, host) === 'never' &&
+        sitePreferenceForHost(siteChange.oldValue, host) !== 'never';
     if (automaticSession) {
         for (const key of [...AUTO_SETTING_KEYS, 'site_preferences']) {
             if (changes[key]) automaticSession[key] = changes[key].newValue;
         }
     }
-    if ((changedHere && siteChange.newValue?.[host] === 'never') ||
-        (automaticSession && !canAutoTranslate(automaticSession))) {
+    if (newlyBlocked || (automaticSession && !canAutoTranslate(automaticSession))) {
         restoreOriginal(true);
     }
     if (changes.target_lang || changes.translate_engine) {

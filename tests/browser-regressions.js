@@ -98,8 +98,201 @@ async function verify(ctx) {
         '<div style="opacity:0">Invisible words</div><span style="visibility:hidden">Invisible phrase</span>' +
         '<details><summary>Summary</summary>Closed plain text<details><summary>Inner summary</summary>Details text</details></details>' +
         '<pre><code><span title="Nested label">Nested words</span></code></pre>' +
-        '<input id="input"><textarea id="area"></textarea><div id="editor" contenteditable></div>';
+        '<input id="input"><textarea id="area"></textarea><div id="editor" contenteditable></div>' +
+        '<div id="custom" role="textbox" tabindex="0">Privatefield</div>';
+    await settings({ target_lang: 42, translate_engine: 'invalid' });
+    await show(page, 'invalid.test', '<p>Original text</p>');
+    const invalidSettings = await open();
+    await invalidSettings.waitForFunction(() =>
+        ['targetLangSelect', 'engineSelect'].every(id => document.getElementById(id).value === ''));
+    await invalidSettings.locator('#translateBtn').click();
+    assert.match(await invalidSettings.locator('#status').innerText(), /请先选择/);
+    assert.deepEqual(await calls(), []);
+    await invalidSettings.locator('#targetLangSelect').selectOption('zh-CN');
+    await invalidSettings.locator('#engineSelect').selectOption('google_free');
+    await invalidSettings.waitForFunction(() =>
+        ['targetLangSelect', 'engineSelect'].every(id => !document.getElementById(id).disabled));
+    await invalidSettings.locator('#translateBtn').click();
+    await expectText('p', '译-Original text');
+    await close(invalidSettings);
+    await reset();
+    await show(page, 'selection.test', '<p>First <span style="opacity:0">Hidden</span> Last</p>');
+    const mixed = await page.evaluate(() => {
+        getSelection().selectAllChildren(document.querySelector('p'));
+        return getSelection().toString();
+    });
+    assert.match(mixed, /Hidden/);
+    await send('TRANSLATE_SELECTION', { text: mixed });
+    assert.deepEqual(await calls(), []);
+    assert.equal(await page.locator('#yx-selection-popup').isVisible(), false);
+    const switchSelection = async mode => {
+        const panel = await open();
+        const select = panel.locator('#selectionModeSelect');
+        await select.selectOption(mode);
+        await panel.waitForFunction(value => {
+            const input = document.getElementById('selectionModeSelect');
+            return !input.disabled && input.value === value;
+        }, mode);
+        await close(panel);
+    };
+    await switchSelection('click');
+    const previousSize = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 400 });
+    await show(page, 'layout.test', '<p style="position:fixed;left:12px;bottom:12px;margin:0;font:16px/20px monospace">' +
+        'First selected line of words.<br>Second selected line of words.</p>');
+    await page.mouse.move(16, 356);
+    await page.mouse.down();
+    await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('p')));
+    await page.mouse.up();
+    await page.waitForSelector('#yx-selection-trigger');
+    assert.ok(await page.evaluate(() => {
+        const lines = [...getSelection().getRangeAt(0).getClientRects()];
+        const b = document.getElementById('yx-selection-trigger').getBoundingClientRect();
+        return lines.length >= 2 && b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight &&
+            lines.every(r => b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= r.bottom);
+    }));
+    assert.deepEqual(await calls(), []);
+    await page.setViewportSize(previousSize);
+    await show(page, 'click.test', '<p id="one">Sample</p><p id="two">Another</p><input id="editable" value="Private">');
+    const trigger = page.locator('#yx-selection-trigger');
+    const result = page.locator('#yx-selection-popup .yx-popup-result');
+    await selected('#one');
+    await trigger.waitFor();
+    assert.equal(await trigger.innerText(), '译');
+    assert.ok(await trigger.evaluate(el => {
+        const button = el.getBoundingClientRect();
+        const range = getSelection().getRangeAt(0).getBoundingClientRect();
+        return button.right <= innerWidth && button.bottom <= innerHeight && button.left >= 0 && button.top >= 0 &&
+            (button.left >= range.right || button.right <= range.left || button.top >= range.bottom || button.bottom <= range.top);
+    }));
+    await trigger.evaluate(el => el.click());
+    assert.deepEqual(await calls(), []);
+    await page.evaluate(() => document.dispatchEvent(new Event('copy')));
+    await trigger.waitFor({ state: 'detached' });
+    await selected('#one');
+    await trigger.waitFor();
+    await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('#two')));
+    await trigger.waitFor({ state: 'detached' });
+    await selected('#one');
+    await page.keyboard.press('Escape');
+    assert.equal(await trigger.count(), 0);
+    await selected('#one');
+    await page.mouse.click(5, 5);
+    assert.equal(await trigger.count(), 0);
+    await selected('#one');
+    await settings({ selection_translate_mode: 'off' });
+    await trigger.waitFor({ state: 'detached' });
+    await settings({ selection_translate_mode: 'click' });
+    await selected('#editable');
+    assert.equal(await trigger.count(), 0);
+    await selected('#two');
+    await trigger.waitFor();
+    assert.deepEqual(await calls(), []);
+    await trigger.click();
+    await result.waitFor();
+    assert.deepEqual(await calls(), ['Another']);
+    await page.keyboard.press('Escape');
+    await reset();
+    await settings({ site_preferences: { 'click.test': 'never' } });
+    await selected('#one');
+    assert.equal(await trigger.count(), 0);
+    await settings({ site_preferences: {} });
+    await show(page, 'mail.test', '<p>Mailbox</p>');
+    await selected('p');
+    assert.equal(await trigger.count(), 0);
+    assert.deepEqual(await calls(), []);
+    await switchSelection('off');
+    const longText = 'Once upon a time. '.repeat(120).trim();
+    await show(page, 'paragraph.test', '<style>button{display:block;width:100%}</style><p id="prev">Previous paragraph</p>' +
+        '<p id="target">Read <a id="inside" href="/other">this</a> <strong>paragraph</strong>.' +
+        '<span hidden>Private</span><span contenteditable>Draft</span><code>Code</code></p>' +
+        '<p id="long">' + longText + '</p><p id="stale">Waiting paragraph</p>');
+    await selected('#prev');
+    assert.equal(await trigger.count(), 0);
+    assert.deepEqual(await calls(), []);
+    const rightClick = selector => page.locator(selector).click({ button: 'right' });
+    await rightClick('#inside');
+    assert.deepEqual(await calls(), []);
+    await send('TRANSLATE_PARAGRAPH');
+    await result.waitFor();
+    assert.deepEqual(await calls(), ['Read this paragraph.']);
+    assert.match(await result.innerText(), /译-Read this paragraph/);
+    assert.equal(await result.getByText('复制译文').isVisible(), true);
+    assert.equal(await page.locator('#inside').getAttribute('href'), '/other');
+    assert.equal(await page.locator('#inside').innerText(), 'this');
+    assert.equal((await send('GET_TRANSLATION_STATUS')).outcome, null);
+    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await reset();
+    await rightClick('#long');
+    await send('TRANSLATE_PARAGRAPH');
+    await result.waitFor();
+    assert.ok((await calls()).length > 1);
+    assert.equal((await calls()).join(' '), longText);
+    assert.ok((await result.innerText()).replaceAll('译-', '').includes(longText));
+    assert.equal(await page.locator('#long').textContent(), longText);
+    assert.ok(await result.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const text = el.querySelector('.yx-result-text');
+        text.scrollTop = text.scrollHeight;
+        const [copy, close] = [...el.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        return box.top >= 0 && box.bottom <= innerHeight && box.right <= innerWidth && box.left >= 0 &&
+            text.scrollTop > 0 && copy.top === close.top && copy.right < close.left && close.bottom <= innerHeight;
+    }));
+    await page.keyboard.press('Escape');
+    await reset();
+    await rightClick('#stale');
+    await page.locator('#stale').evaluate(el => { el.textContent = 'Changed after menu'; });
+    await send('TRANSLATE_PARAGRAPH');
+    await page.getByText('段落内容已变化，请重新右键翻译').waitFor();
+    assert.deepEqual(await calls(), []);
+    await page.keyboard.press('Escape');
+    await rightClick('[contenteditable]');
+    await send('TRANSLATE_PARAGRAPH');
+    assert.deepEqual(await calls(), []);
+    await page.locator('#stale').evaluate(el => { el.textContent = 'Waiting paragraph'; });
+    await rightClick('#stale');
+    await send('TRANSLATE_PARAGRAPH');
+    await waitFor(async () => (await calls()).includes('Waiting paragraph'), '段落翻译未发出');
+    await page.keyboard.press('Escape');
+    await sleep(600);
+    assert.equal(await result.isVisible(), false);
+    assert.equal(await worker.evaluate(() => pageRequests.size), 0);
+    await show(page, 'blocks.test', '<div><span id="block" style="display:block">First</span>' +
+        '<span style="display:block">Second</span></div>' +
+        '<div style="white-space:pre-wrap" id="lines">Alpha\n\nBravo</div>' +
+        '<div><span id="small">Short</span><br><br>' + 'x'.repeat(20001) + '</div>' +
+        '<div id="huge">' + 'x'.repeat(20001) + '</div>');
+    for (const [selector, y, expected] of [
+        ['#block', 5, 'First'], ['#lines', 5, 'Alpha'], ['#lines', 41, 'Bravo'], ['#small', 5, 'Short']
+    ]) {
+        await reset();
+        await page.locator(selector).click({ button: 'right', position: { x: 8, y } });
+        await send('TRANSLATE_PARAGRAPH');
+        await result.waitFor();
+        assert.deepEqual(await calls(), [expected], selector);
+        await page.keyboard.press('Escape');
+    }
+    await reset();
+    await page.locator('#huge').click({ button: 'right', position: { x: 8, y: 5 } });
+    await send('TRANSLATE_PARAGRAPH');
+    await page.getByText(/本段超过 20000/).waitFor();
+    assert.deepEqual(await calls(), []);
+    await show(page, 'oneoff.test', '<p>Only this paragraph</p><p>Leave this alone</p>');
+    await settings({ site_preferences: { 'oneoff.test': 'never' } });
+    await rightClick('p:first-child');
+    await send('TRANSLATE_PARAGRAPH');
+    await result.waitFor();
+    assert.deepEqual(await calls(), ['Only this paragraph']);
+    await page.keyboard.press('Escape');
+    await settings({ site_preferences: {} });
+    await switchSelection('auto');
+    await reset();
     await show(page, 'plain.test', fixture, 'Sample title');
+    await selected('#custom');
+    await send('TRANSLATE_SELECTION', { text: 'Privatefield' });
+    await rightClick('#custom');
+    await send('TRANSLATE_PARAGRAPH');
+    assert.deepEqual(await calls(), []);
     for (const id of ['#input', '#area', '#editor']) {
         await page.locator(id).fill('Sampledraft');
         await selected(id);
@@ -108,6 +301,21 @@ async function verify(ctx) {
     }
     await page.keyboard.press('Escape');
     let popup = await open();
+    const glossary = popup.getByRole('button', { name: '自定义术语表' });
+    await glossary.press('Enter');
+    assert.equal(await glossary.getAttribute('aria-expanded'), 'true');
+    await popup.getByLabel('触发词', { exact: true }).fill('x'.repeat(180));
+    await popup.getByLabel('错误译文', { exact: true }).fill('旧词');
+    await popup.getByLabel('正确译文', { exact: true }).fill('新词');
+    await popup.locator('#glossaryAddBtn').click();
+    await popup.locator('.glossary-item').waitFor();
+    assert.ok(await popup.locator('#glossaryList').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await popup.locator('.glossary-item .del-btn').click();
+    await popup.locator('.glossary-item').waitFor({ state: 'detached' });
+    await glossary.press('Space');
+    assert.equal(await glossary.getAttribute('aria-expanded'), 'false');
+    await popup.locator('#bilingualToggle').focus();
+    assert.ok(await popup.locator('#bilingualToggle + .slider').evaluate(el => getComputedStyle(el).outlineStyle !== 'none'));
     await popup.locator('#translateBtn').click();
     await expectText('#yes', '是');
     await popup.waitForFunction(() => document.getElementById('status').textContent.includes('翻译完成'));
@@ -177,6 +385,14 @@ async function verify(ctx) {
     await sleep(450);
     await expectText('#order', '已发货');
     assert.ok(!(await calls()).includes('Later content'));
+    await settings({ site_preferences: { 'example.test': 'never' }, translate_mode: 'auto_all' });
+    await reset();
+    await show(page, 'example.test.', '<p>Private</p>');
+    await selected('p');
+    assert.deepEqual(await calls(), []);
+    popup = await open();
+    await popup.getByText('从不自动翻译', { exact: true }).first().waitFor();
+    await close(popup);
     await settings({ site_preferences: {}, translate_mode: 'auto_all' });
     await show(page, 'mail.test', '<p>Mailbox</p>');
     await reset();
@@ -198,6 +414,17 @@ async function verify(ctx) {
     await waitFor(async () => (await send('GET_TRANSLATION_STATUS')).outcome?.total === 0, '空首屏未完成');
     await append('Order pending');
     await expectText('#added', '待处理');
+    await page.locator('#added').evaluate(el => {
+        el.title = 'Updated title';
+        el.setAttribute('aria-label', 'Updated label');
+    });
+    await page.waitForFunction(() => {
+        const el = document.getElementById('added');
+        return el.title === '译-Updated title' && el.getAttribute('aria-label') === '译-Updated label';
+    });
+    await sleep(350);
+    assert.equal((await calls()).filter(text => text === 'Updated label').length, 1);
+    assert.equal((await calls()).some(text => text.startsWith('译-')), false);
     await page.evaluate(() => { document.getElementById('added').firstChild.nodeValue = 'Order shipped'; });
     await expectText('#added', '已发货');
     await page.evaluate(() => { document.body.append(document.createTextNode('Direct text')); });
@@ -226,6 +453,8 @@ async function verify(ctx) {
     await send('RESTORE_ORIGINAL');
     await sleep(500);
     await expectText('#added', 'Order shipped');
+    assert.equal(await page.getAttribute('#added', 'title'), 'Updated title');
+    assert.equal(await page.getAttribute('#added', 'aria-label'), 'Updated label');
     assert.deepEqual(await calls(), [], '还原后不得再发排队内容');
     console.log('通过：空首屏、动态文本、折叠展开、双语切换、还原取消待执行任务');
 
@@ -309,6 +538,20 @@ async function verify(ctx) {
     assert.deepEqual(exported, { [importedKey]: '导入的译文' });
     await importCache(exported, '已导入 1 条缓存');
     assert.equal(await count(), 1);
+    const storedKey = JSON.stringify([2, 'zh-CN', 'google_free', 'Stored value']);
+    await importCache({ [storedKey]: '后导入的结果', invalid: null }, '已导入 1 条缓存，跳过 1 条无效记录');
+    await reset();
+    await popup.locator('#restoreBtn').click();
+    await popup.locator('#translateBtn').click();
+    await other.waitForFunction(() => document.querySelector('p').textContent === '后导入的结果');
+    assert.deepEqual(await calls(), []);
+    const downloaded = popup.waitForEvent('download');
+    await popup.locator('#exportCacheBtn').click();
+    const file = await downloaded;
+    assert.equal(file.suggestedFilename(), 'yx-translate-cache.json');
+    const records = JSON.parse(await require('node:fs/promises').readFile(await file.path(), 'utf8'));
+    assert.equal(records[storedKey], '后导入的结果');
+    await file.delete();
     await popup.locator('#clearCacheBtn').click();
     await popup.waitForFunction(() => !document.querySelector('#cacheImportStatus').textContent);
     assert.equal(await count(), 0);
@@ -345,6 +588,13 @@ async function verify(ctx) {
         } finally { Date.now = now; }
     });
     assert.deepEqual(legacy, ['旧译文', true, true, true]);
+    const partial = await worker.evaluate(async () => {
+        const text = 'First line\nSecond line';
+        const key = translationCacheKey(text, 'fr', 'google_free');
+        await cachePutBatch({ [key]: 'Première ligne' });
+        return cacheGetBatch({ texts: [text], targetLang: 'fr', engine: 'google_free' });
+    });
+    assert.deepEqual(partial, {});
     console.log('通过：旧值只补一次时间戳，模拟经过 31 天后按期淘汰');
 
     await show(page, 'delay.test', '<p>Waiting example</p>');
@@ -359,6 +609,11 @@ async function verify(ctx) {
     await expectText('p', 'Different value');
     console.log('通过：翻译中网页更新，旧结果不会回写或报成功');
     await show(page, 'replacement.test', '<p>Waiting original body</p>', 'Waiting original body');
+    await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('p')));
+    await send('TRANSLATE_SELECTION', { text: 'Waiting original body' });
+    await page.waitForSelector('#yx-selection-popup .yx-popup-result');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => getSelection().removeAllRanges());
     await reset();
     popup = await open();
     await popup.locator('#translateBtn').click();
@@ -375,9 +630,17 @@ async function verify(ctx) {
     assert.match(await popup.locator('#status').innerText(), /网页内容已更新，请重试/);
     await popup.locator('#retryBtn').click();
     await expectText('p', '译-Replacement body');
-    await popup.locator('#restoreBtn').click();
-    await expectText('p', 'Replacement body');
     await close(popup);
+    await page.locator('p').hover();
+    await page.waitForSelector('#yx-hover-tooltip.show');
+    await expectText('#yx-hover-tooltip > div', 'Replacement body');
+    await page.keyboard.press('Escape');
+    await send('RESTORE_ORIGINAL');
+    await expectText('p', 'Replacement body');
+    await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('p')));
+    await send('TRANSLATE_SELECTION', { text: 'Replacement body' });
+    await page.waitForSelector('#yx-selection-popup .yx-popup-result');
+    await page.keyboard.press('Escape');
     await reset();
     for (const length of [1, 501]) {
         const text = 'x'.repeat(length);

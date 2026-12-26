@@ -27,15 +27,16 @@ function evaluateSource(file, globals) {
     return expression => vm.runInContext(expression, context);
 }
 
-function createBackground({ fetch, indexedDB, local = { get: async () => ({}) }, onInstalled = event }) {
+function createBackground({ fetch, indexedDB, local = { get: async () => ({}) }, onInstalled = event,
+    contextMenus = { onClicked: event, create: noop }, tabs, action, schedule = setTimeout }) {
     let listener;
     evaluateSource('background.js', {
-        fetch, indexedDB, AbortController, DOMException, TextEncoder, setInterval: () => 0, clearInterval: noop,
+        fetch, indexedDB, AbortController, DOMException, TextEncoder, setTimeout: schedule, setInterval: () => 0, clearInterval: noop,
         chrome: {
             runtime: { id: page.id, onMessage: { addListener: fn => { listener = fn; } }, onInstalled },
             storage: { local, sync: { get: async () => ({}) }, onChanged: event },
             alarms: { get: noop, create: noop, onAlarm: event },
-            commands: { onCommand: event }, contextMenus: { onClicked: event, create: noop },
+            commands: { onCommand: event }, contextMenus, tabs, action,
         },
     });
     return (message, sender = page) => new Promise(resolve => listener(message, sender, resolve));
@@ -50,7 +51,7 @@ function createContent(sendMessage, overrides = {}) {
     const run = evaluateSource('content.js', {
         chrome: {
             runtime: { id: page.id, onMessage: { addListener: fn => { listener = fn; } }, sendMessage },
-            storage: { local: { get: async () => ({}) }, onChanged: event },
+            storage: { local: { get: async () => ({}) }, onChanged: { addListener: fn => { events.storage = fn; } } },
         },
         ...require('../site-policy.js'),
         window: { addEventListener: noop, location: { hostname: 'page.example', protocol: 'https:' } },
@@ -74,6 +75,52 @@ function createContent(sendMessage, overrides = {}) {
 }
 
 module.exports = async function runSessionRegressions(it) {
+    await it('安装和升级均注册翻译本段，保留划词和整页菜单', async () => {
+        for (const reason of ['install', 'update']) {
+            const menus = [];
+            let installed;
+            createBackground({
+                local: { get: async () => ({ translate_mode: 'manual' }), set: async () => {} },
+                onInstalled: { addListener: fn => { installed = fn; } },
+                contextMenus: { onClicked: event, create: menu => menus.push(menu) },
+            });
+            await installed({ reason });
+            const paragraphs = menus.filter(menu => menu.id === 'translate-paragraph');
+            assert.equal(paragraphs.length, 1, reason);
+            assert.equal(paragraphs[0].title, '翻译本段');
+            assert.deepEqual([...paragraphs[0].contexts].sort(), ['link', 'page', 'selection']);
+            assert.ok(menus.some(menu => menu.id === 'translate-selection' && menu.contexts.includes('selection')));
+            assert.ok(menus.some(menu => menu.id === 'translate-page' && menu.contexts.includes('page')));
+        }
+    });
+
+    await it('翻译本段只向右键所在的顶层标签发送指令，忽略编辑区和子框架', async () => {
+        const sent = [];
+        let click;
+        createBackground({
+            contextMenus: { onClicked: { addListener: fn => { click = fn; } }, create: noop },
+            tabs: { sendMessage: async (id, message) => sent.push([id, { ...message }]) },
+            action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+            schedule: noop,
+        });
+        const info = { menuItemId: 'translate-paragraph', frameId: 0, selectionText: 'Selected words',
+            pageUrl: 'https://example.org/page', linkUrl: 'https://example.org/link' };
+        await click({ ...info, editable: true }, { id: 41 });
+        await click({ ...info, frameId: 3 }, { id: 42 });
+        await click(info, undefined);
+        assert.deepEqual(sent, []);
+        await click(info, { id: 43 });
+        await click({ menuItemId: 'translate-paragraph' }, { id: 44 });
+        await click({ ...info, menuItemId: 'translate-selection' }, { id: 45 });
+        await click({ menuItemId: 'translate-page' }, { id: 46 });
+        assert.deepEqual(sent, [
+            [43, { type: 'TRANSLATE_PARAGRAPH' }],
+            [44, { type: 'TRANSLATE_PARAGRAPH' }],
+            [45, { type: 'TRANSLATE_SELECTION', text: 'Selected words' }],
+            [46, { type: 'START_TRANSLATE' }],
+        ]);
+    });
+
     await it('只有原扩展、原标签页、原文档和原任务编号可以中断网络请求', async () => {
         const requests = [];
         const send = createBackground({
@@ -219,6 +266,33 @@ module.exports = async function runSessionRegressions(it) {
         assert.equal(records.size, 0, '延迟迁移不能在清除后回填');
     });
 
+    await it('域名末尾的点不能绕过从不翻译，旧页面收到变更会取消请求，自动偏好仍精确匹配', async () => {
+        const pending = deferred(), requests = [];
+        const { run, receive, events, node } = createContent(async request => {
+            requests.push(request);
+            if (request.type === 'TRANSLATE_TEXT_BATCH') return pending.promise;
+            return { success: true };
+        });
+        run('window.location').hostname = new URL('https://page.example./').hostname;
+        run('showToast = showProgressBar = hideProgressBar = updateProgress = () => {}');
+        assert.equal(run('canAutoTranslate({site_preferences:{"page.example":"auto"}})'), false);
+        assert.equal(run('canAutoTranslate({translate_mode:"auto_all",excluded_domains:["page.example"]})'), false);
+        assert.equal(run('canAutoTranslate({translate_mode:"whitelist",whitelist_domains:["page.example"]})'), false);
+        const blocked = { 'page.example': 'never' };
+        receive({ type: 'START_TRANSLATE' });
+        await nextTurn();
+        events.storage({ site_preferences: { oldValue: {}, newValue: blocked } }, 'local');
+        pending.resolve({ success: true, ...translation, results: { 'Example sentence': '旧结果' } });
+        await nextTurn();
+        assert.equal(node.nodeValue, 'Example sentence');
+        assert.equal(requests.at(-1).type, 'CANCEL_TRANSLATION');
+        assert.equal(run('automaticBlocked({site_preferences:{"page.example":"never"}})'), true);
+        assert.equal(run('canAutoTranslate({translate_mode:"auto_all",site_preferences:{"page.example":"never"}})'), false);
+        run('window.location').hostname = 'page.example';
+        assert.equal(run('canAutoTranslate({translate_mode:"auto_all",excluded_domains:["page.example."]})'), false);
+        assert.equal(run('canAutoTranslate({site_preferences:{"page.example":"auto","page.example.":"never"}})'), false);
+    });
+
     await it('右键翻译越界选区提示字数，自动划词、编辑区或选区已变化时保持静默', async () => {
         const messages = [], popups = [], requests = [];
         const { run, receive, events, node, paragraph } = createContent(request => requests.push(request), {
@@ -254,6 +328,47 @@ module.exports = async function runSessionRegressions(it) {
         assert.deepEqual(messages, []);
     });
 
+    await it('跨节点划词和右键翻译排除选区内的隐藏和可编辑文字，选区外不受影响', async () => {
+        const popups = [];
+        const { run, receive, events, paragraph } = createContent(noop, { popups, setTimeout: fn => fn() });
+        const fragment = { nodeType: 1, parentElement: paragraph, opacity: '0', textContent: 'Hidden' };
+        let selected = true;
+        const range = { commonAncestorContainer: paragraph, intersectsNode: el => selected && el === fragment,
+            getBoundingClientRect: () => ({ left: 1, bottom: 2 }) };
+        paragraph.nodeType = 1;
+        paragraph.querySelectorAll = () => [];
+        run('Node').ELEMENT_NODE = 1;
+        run('document').createTreeWalker = (root, filter, rules) => {
+            const elements = !rules || rules.acceptNode(fragment) === 1 ? [fragment] : [];
+            return { nextNode: () => elements.shift() || null };
+        };
+        Object.assign(run('NodeFilter'), { FILTER_ACCEPT: 1, FILTER_REJECT: 2 });
+        run('window').getComputedStyle = el => ({ opacity: el.opacity });
+        run('window').getSelection = () => ({
+            rangeCount: 1, isCollapsed: false, toString: () => selected ? 'First Hidden Last' : 'First Last',
+            getRangeAt: () => range,
+        });
+        run('showSelectionPopup = text => popups.push(text); initSelectionTranslate()');
+        const select = async () => {
+            events.mouseup({ isTrusted: true, button: 0, composedPath: () => [paragraph] });
+            await nextTurn();
+            receive({ type: 'TRANSLATE_SELECTION', text: run('window.getSelection().toString()') });
+        };
+        await select();
+        assert.deepEqual(popups, []);
+        fragment.opacity = '1';
+        fragment.isContentEditable = true;
+        await select();
+        assert.deepEqual(popups, []);
+        selected = false;
+        await select();
+        assert.deepEqual(popups, ['First Last', 'First Last']);
+        fragment.isContentEditable = false;
+        selected = true;
+        await select();
+        assert.deepEqual(popups.slice(2), ['First Hidden Last', 'First Hidden Last']);
+    });
+
     await it('划词消息断线等待重试时按 Esc，取消原任务且不重发', async () => {
         const requests = [];
         const timers = new Map();
@@ -281,6 +396,48 @@ module.exports = async function runSessionRegressions(it) {
         assert.equal(run('selectionPopup.hidden'), true);
         assert.deepEqual(requests.map(({ type }) => type), ['TRANSLATE_COMPARE', 'CANCEL_TRANSLATION']);
         assert.equal(requests[1].jobId, requests[0].jobId);
+    });
+
+    await it('网页单独更新提示属性时翻译新值，扩展自己的写入不重复处理，还原保留最新提示', async () => {
+        let timer, observer;
+        const batches = [];
+        const { run, paragraph } = createContent(async request => {
+            if (request.type !== 'TRANSLATE_TEXT_BATCH') return { success: true };
+            batches.push(...request.texts);
+            return { success: true, ...translation, results: Object.fromEntries(request.texts.map(text => [text, '译-' + text])) };
+        }, {
+            MutationObserver: class {
+                constructor(callback) { this.callback = callback; observer = this; }
+                observe(root, options) { this.attributes = options.attributeFilter; }
+                disconnect() {}
+            },
+            setTimeout(fn) { timer = fn; return fn; },
+        });
+        const attrs = { title: 'Old label', 'aria-label': 'Old prompt' };
+        paragraph.nodeType = 1;
+        paragraph.closest = () => null;
+        paragraph.getAttribute = name => attrs[name] ?? null;
+        paragraph.setAttribute = (name, value) => {
+            attrs[name] = value;
+            if (observer.attributes.includes(name)) observer.callback([{ type: 'attributes', attributeName: name, target: paragraph }]);
+        };
+        run('Node').ELEMENT_NODE = 1;
+        run('document.body.contains = () => true; showToast = showProgressBar = hideProgressBar = updateProgress = () => {}');
+        await run('startPageTranslation()');
+        assert.equal(attrs.title, '译-Old label');
+        assert.equal(timer, undefined);
+        batches.length = 0;
+        paragraph.setAttribute('title', 'New label');
+        paragraph.setAttribute('aria-label', 'New prompt');
+        assert.ok(timer);
+        timer();
+        timer = null;
+        await nextTurn();
+        assert.deepEqual(batches, ['New label', 'New prompt']);
+        assert.deepEqual(attrs, { title: '译-New label', 'aria-label': '译-New prompt' });
+        assert.equal(timer, null);
+        run('restoreOriginal(true)');
+        assert.deepEqual(attrs, { title: 'New label', 'aria-label': 'New prompt' });
     });
 
     await it('整页请求期间替换 body，结束后释放锁并可翻译新正文', async () => {

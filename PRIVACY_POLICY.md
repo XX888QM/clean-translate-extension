@@ -1,6 +1,6 @@
 # Privacy Policy for YX Clean Translator / YX 纯净网页翻译隐私政策
 
-**Last updated / 最后更新日期:** December 12, 2026
+**Last updated / 最后更新日期:** December 26, 2026
 
 ---
 
@@ -37,6 +37,8 @@ To provide translation functionality, **text content from the webpages you trans
 
 When you select an engine other than Google Translate (Free), selection comparison sends the selected text to both services. If your chosen engine fails, the extension may retry page text with Google Translate (Free). If Google Translate (Free) fails or is rate-limited, page text or selected text may go to MyMemory in segments of up to 500 UTF-8 bytes each. The extension never forwards API keys to fallback services.
 
+In click-to-translate mode, selecting text only displays a button. The extension checks that the selection is still current before sending it when you click the button. Opening the context menu does not send text for paragraph translation. Choosing **翻译本段** sends the visible text of the current paragraph (up to 20,000 characters) through the selected engine and the fallback path described above. If the extension has already translated that paragraph, it uses the original text. The result appears in a popup without replacing the page or adding an entry to the translation cache.
+
 What is sent to the selected engine:
 
 *   The **translatable page text, page title, and supported label or hint attributes** of pages you choose to translate (or pages auto-translated according to your settings).
@@ -63,8 +65,8 @@ Each third-party service has its own privacy policy that governs how they proces
 
 ### 3. Local Data Storage
 
-*   **`chrome.storage.local`** stores: translation mode, target language, selected engine, API keys, site preferences (domain plus `auto` / `never` choice), the local cache reset counter, and migrated legacy settings. This data stays on your device.
-*   **IndexedDB (`yx-translate-cache`)** stores source text fragments, target language, engine, translations and last access times to reduce repeat requests. Entries unused for 30 days and the oldest entries above a combined size of about 50 MB are removed during cleanup. Clearing the cache also invalidates cached results in open tabs. If you export the cache, the downloaded JSON file contains original text and translations. Clearing the cache does not delete files you exported.
+*   **`chrome.storage.local`** stores the page and selection translation modes, target language, selected engine, API keys, site preferences (domain plus `auto` / `never` choice), a local cache version number, and migrated legacy settings. This data stays on your device.
+*   **IndexedDB (`yx-translate-cache`)** stores source text fragments, target language, engine, translations and last access times to reduce repeat requests. Entries unused for 30 days and the oldest entries above a combined size of about 50 MB are removed during cleanup. Clearing the cache or importing valid entries invalidates older in-memory results and pending writes in open tabs. If you export the cache, the downloaded JSON file contains original text and translations. Clearing the cache does not delete files you exported.
 *   **`chrome.storage.sync`** is used for **user-defined glossary entries only** (`user_glossary`). Because this uses Chrome Sync, those glossary entries will be synchronized to your Google account if you are signed in to Chrome with sync enabled, and may be transmitted to and stored on Google's servers as part of Chrome Sync. If you do not want your custom glossary synced, sign out of Chrome Sync or disable the "Extensions" category in Chrome Sync settings. **No API keys or browsing data are stored in `chrome.storage.sync`.**
 
 ### 4. Permissions
@@ -73,9 +75,9 @@ Our extension requests the following permissions:
 
 *   **`activeTab`**: Access to the current tab's content when you initiate a translation or open the popup.
 *   **`storage`**: Save your preferences, API keys, glossary, and translation cache.
-*   **`contextMenus`**: Add "Translate Selection" and "Translate Page" entries to the right-click menu.
+*   **`contextMenus`**: Add commands for translating a selection, a paragraph, or a full page.
 *   **`alarms`**: Run a daily background task that cleans up expired cache entries.
-*   **`<all_urls>` content script**: The script runs on matching webpages to read local settings and decide whether translation is enabled. By default, opening a page does not start a full-page translation. Automatic selection translation is a separate setting, enabled by default. Selecting eligible text with the mouse can send it to the services listed in Section 2. When you start a page translation or enable automatic page translation, new or updated content on that page can also be translated until you restore the original. On sensitive sites and sites marked "never", the extension disables automatic page, selection and dynamic translation. You can still explicitly request a one-time translation of the page or a selection outside an editor.
+*   **`<all_urls>` content script**: The script runs on matching webpages to read local settings and decide whether translation is enabled. By default, opening a page does not start a full-page translation. Selection translation has three modes. Automatic mode sends eligible selections to the services listed in Section 2 and is the default for new installations. Click mode requires a click on the translation button. Off disables both behaviors. Updates preserve the earlier selection preference. When you start a page translation or enable automatic page translation, new or updated content on that page can also be translated until you restore the original. On sensitive sites and sites marked "never", the extension disables automatic page, selection and dynamic translation, and hides the selection button. You can still explicitly translate the page once, or right-click a paragraph or selection outside an editor.
 
 ### 5. Limited Use
 
@@ -124,6 +126,8 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 
 选择 Google 免费翻译以外的引擎时，划词对比会把所选文本同时发送给该引擎与 Google 免费翻译。所选引擎失败后，扩展可能将网页文本交给 Google 免费翻译重试。Google 免费翻译失败或受限时，网页或划词文本可能分段发送给 MyMemory，每段最多 500 个 UTF-8 字节。扩展不会向备用服务转发 API 密钥。
 
+在点击翻译模式下，选中文字只会显示「译」按钮。点击后，扩展会重新核对选区，再发送划词翻译请求。打开右键菜单不会发送段落翻译请求。选择「翻译本段」后，扩展会把当前段落的可见文字（最多 20,000 个字符）交给所选引擎，失败时可能使用上文列出的备用服务。如果该段已由扩展翻译，则使用原文。译文仅在浮层中显示，不替换网页内容，也不写入翻译缓存。
+
 发送给所选引擎的内容：
 
 *   您选择翻译的页面上的**可翻译文本、页面标题及受支持的标签或提示属性**（或根据您的设置被自动翻译的页面）。
@@ -150,8 +154,8 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 
 ### 3. 本地数据存储
 
-*   **`chrome.storage.local`**：存储翻译模式、目标语言、所选引擎、API 密钥、网站偏好（域名及 `自动` / `从不` 选项）、缓存清除次数以及旧版兼容设置。数据仅保留在您的设备本地。
-*   **IndexedDB（`yx-translate-cache`）**：存储原文片段、目标语言、引擎、译文和最近访问时间，减少重复请求。清理时移除超过 30 天未访问的条目，总体积超过约 50 MB 时优先移除最久未访问的条目。清除缓存也会让已打开标签页的旧缓存失效。手动导出的 JSON 文件含有原文和译文，清除缓存不会删除已经导出的文件。
+*   **`chrome.storage.local`**：存储整页和划词翻译模式、目标语言、所选引擎、API 密钥、网站偏好（域名及 `自动` / `从不` 选项）、本地缓存版本号以及旧版兼容设置。数据仅保留在您的设备本地。
+*   **IndexedDB（`yx-translate-cache`）**：存储原文片段、目标语言、引擎、译文和最近访问时间，减少重复请求。清理时移除超过 30 天未访问的条目，总体积超过约 50 MB 时优先移除最久未访问的条目。清除缓存或导入有效记录时，已打开标签页中的旧内存缓存和待写入的旧结果会失效。手动导出的 JSON 文件含有原文和译文，清除缓存不会删除已经导出的文件。
 *   **`chrome.storage.sync`** **仅**用于您自定义的术语表（`user_glossary`）。由于该 API 会通过 Chrome Sync 同步，如果您当前已登录 Chrome 并开启了同步功能，您自定义的术语条目会被同步到您的 Google 账号，并可能作为 Chrome Sync 数据被传输并存储在 Google 服务器上。如果您不希望同步术语表，请退出 Chrome Sync 或在 Chrome 同步设置中关闭"扩展程序"分类。**API 密钥和浏览数据不会写入 `chrome.storage.sync`。**
 
 ### 4. 权限说明
@@ -160,9 +164,9 @@ YX 纯净网页翻译（以下简称"我们"）致力于保护您的隐私。本
 
 *   **`activeTab`**：在您启动翻译或打开 popup 时访问当前标签页内容。
 *   **`storage`**：保存偏好、API 密钥、术语表与翻译缓存。
-*   **`contextMenus`**：在右键菜单中添加"翻译选中文本"与"翻译整个页面"选项。
+*   **`contextMenus`**：在右键菜单中添加「翻译选中文本」「翻译本段」和「翻译整个页面」选项。
 *   **`alarms`**：每天后台执行一次过期缓存清理任务。
-*   **`<all_urls>` 内容脚本**：脚本会在匹配网页上读取本地设置并判断是否启用翻译。默认打开页面时不会自动翻译整页。划词翻译有独立开关，默认开启，在普通网页用鼠标选中符合条件的文字时，选中文字可能发送给第 2 节所列服务。您手动翻译整页或开启自动翻译后，在还原前，页面新出现或更新的可翻译内容也可能被翻译。在敏感站点和设为“从不”的网站，整页、划词及动态内容的自动翻译均停用。您仍可明确发起一次整页翻译，或通过右键菜单翻译编辑区外的选中文字。
+*   **`<all_urls>` 内容脚本**：脚本会在匹配网页上读取本地设置并判断是否启用翻译。默认打开页面时不会自动翻译整页。划词翻译有三种模式。新安装默认「选中即翻译」，普通网页上符合条件的选中文字可能发送给第 2 节所列服务。点击模式仅在点击「译」后发起划词请求。「关闭」会停用这两种行为。升级会保留先前的划词偏好。您手动翻译整页或开启自动翻译后，在还原前，页面新出现或更新的可翻译内容也可能被翻译。在敏感站点和设为“从不”的网站，整页、划词及动态内容的自动翻译均停用，也不会显示「译」按钮。您仍可明确发起一次整页翻译，或通过右键菜单翻译编辑区外的段落或选中文字。
 
 ### 5. 有限使用
 

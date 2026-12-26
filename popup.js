@@ -10,21 +10,69 @@ function showTranslationOutcome(outcome) {
     document.getElementById('retryBtn').hidden = !(outcome.failed > 0);
 }
 
-function saveTranslationSetting(key, value) {
-    const generation = ++statusGeneration;
-    chrome.storage.local.set({ [key]: value }, () => {
-        const failed = !!chrome.runtime.lastError;
-        if (generation !== statusGeneration) return;
-        const status = document.getElementById('status');
-        status.textContent = failed ? '设置保存失败，请重试' : '设置已切换，请点击翻译';
-        status.className = failed ? 'status error' : 'status';
-        if (!failed) document.getElementById('retryBtn').hidden = true;
+function showSettingReadFailure() {
+    statusGeneration++;
+    const status = document.getElementById('status');
+    status.textContent = '设置读取失败，请重新打开弹窗';
+    status.className = 'status error';
+}
+
+function bindTranslationSetting(select, key, fallback, apply) {
+    let saved = fallback;
+    select.disabled = true;
+    if (!chrome.runtime?.id) return showSettingReadFailure();
+    chrome.storage.local.get([key], result => {
+        if (chrome.runtime.lastError || !result) return showSettingReadFailure();
+        const value = result[key] === undefined ? fallback : result[key];
+        select.value = typeof value === 'string' ? value : '';
+        if (!select.value) {
+            const option = document.createElement('option');
+            option.value = '';
+            option.textContent = '请重新选择';
+            option.disabled = true;
+            option.hidden = true;
+            select.appendChild(option);
+            select.value = '';
+            statusGeneration++;
+            const status = document.getElementById('status');
+            status.textContent = '设置无效，请重新选择目标语言或翻译引擎';
+            status.className = 'status error';
+        }
+        saved = select.value;
+        select.disabled = false;
+        if (saved) apply?.(saved);
+    });
+    select.addEventListener('change', () => {
+        if (!chrome.runtime?.id || select.disabled) return;
+        const generation = ++statusGeneration;
+        const value = select.value;
+        select.value = saved;
+        select.disabled = true;
+        chrome.storage.local.set({ [key]: value }, () => {
+            const failed = !!chrome.runtime.lastError;
+            select.disabled = false;
+            if (!failed) {
+                saved = select.value = value;
+                apply?.(value);
+            }
+            if (generation !== statusGeneration) return;
+            const status = document.getElementById('status');
+            status.textContent = failed ? '设置保存失败，请重试' : '设置已切换，请点击翻译';
+            status.className = failed ? 'status error' : 'status';
+            if (!failed) document.getElementById('retryBtn').hidden = true;
+        });
     });
 }
 
 function sendMessageToTab(message) {
+    if (message.type === 'START_TRANSLATE' && (targetLangSelect.disabled || engineSelect.disabled)) return;
     const generation = ++statusGeneration;
     const statusDiv = document.getElementById('status');
+    if (message.type === 'START_TRANSLATE' && (!targetLangSelect.value || !engineSelect.value)) {
+        statusDiv.textContent = '请先选择有效的目标语言和翻译引擎';
+        statusDiv.className = 'status error';
+        return;
+    }
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         if (generation !== statusGeneration) return;
         // 检查是否有有效的标签页
@@ -92,16 +140,7 @@ document.getElementById('retranslateBtn').addEventListener('click', () => {
 // ========== 目标语言选择 ==========
 const targetLangSelect = document.getElementById('targetLangSelect');
 
-chrome.storage.local.get(['target_lang'], (result) => {
-    if (chrome.runtime.lastError) return;
-    if (result.target_lang) {
-        targetLangSelect.value = result.target_lang;
-    }
-});
-
-targetLangSelect.addEventListener('change', () => {
-    saveTranslationSetting('target_lang', targetLangSelect.value);
-});
+bindTranslationSetting(targetLangSelect, 'target_lang', 'zh-CN');
 
 // ========== 翻译模式 + 网站偏好 ==========
 const translateModeSelect = document.getElementById('translateModeSelect');
@@ -161,7 +200,7 @@ function setSiteButtonActive(button, active) {
 }
 
 function updateSitePrefUI() {
-    const pref = sitePreferences?.get(currentHostname);
+    const pref = currentHostname && sitePreferenceForHost(sitePreferences, currentHostname);
     const canEdit = Boolean(currentHostname && sitePreferences);
     sitePrefStatus.textContent = siteIsSensitive ? '敏感站点 · 不自动翻译' :
         !currentHostname ? '当前页面不可设置' : !sitePreferences ? '偏好未加载' : sitePreferenceLabel(pref);
@@ -186,6 +225,7 @@ function renderSitePrefsList() {
     const rows = [...(sitePreferences || [])].sort(([left], [right]) => left.localeCompare(right));
     for (const [hostname, pref] of rows) {
         const sensitive = isSensitiveHost(hostname, 'https:');
+        const blocked = sensitive || (pref === 'auto' && sitePreferenceForHost(sitePreferences, hostname) === 'never');
         const row = document.createElement('li');
         row.className = 'site-prefs-item';
         row.dataset.siteHost = hostname;
@@ -195,8 +235,8 @@ function renderSitePrefsList() {
         name.className = 'site-prefs-domain';
         name.textContent = name.title = hostname;
         const status = document.createElement('span');
-        status.className = 'site-pref-status' + (pref === 'auto' && !sensitive ? ' auto' : pref === 'never' ? ' never' : '');
-        status.textContent = pref === 'auto' && sensitive ? '自动 · 已停用' : sitePreferenceLabel(pref);
+        status.className = 'site-pref-status' + (pref === 'auto' && !blocked ? ' auto' : pref === 'never' ? ' never' : '');
+        status.textContent = pref === 'auto' && blocked ? '自动 · 已停用' : sitePreferenceLabel(pref);
         if (pref === 'whitelist') status.title = '仅白名单模式生效';
         if (pref === 'excluded') status.title = '仅全站自动模式生效';
         info.append(name, status);
@@ -212,8 +252,8 @@ function renderSitePrefsList() {
             button.dataset.siteAction = action;
             button.disabled = action === 'auto' && sensitive;
             if (button.disabled) button.title = '敏感站点不支持自动翻译';
-            if (action !== 'clear') setSiteButtonActive(button, action === pref && !button.disabled);
-            button.addEventListener('click', () => saveSitePreference(hostname, action === 'clear' ? null : action));
+            if (action !== 'clear') setSiteButtonActive(button, action === pref && !(action === 'auto' && blocked));
+            button.addEventListener('click', () => saveSitePreference(hostname, action === 'clear' ? null : action, true));
             if (focus?.siteHost === hostname && focus.siteAction === action && !button.disabled) nextFocus = button;
             actions.append(button);
         }
@@ -245,15 +285,18 @@ async function refreshSitePreferences() {
     renderSitePrefsList();
 }
 
-async function saveSitePreference(hostname, pref) {
+async function saveSitePreference(hostname, pref, fromList = false) {
     if (!chrome.runtime?.id || !isSiteHostname(hostname) || ![null, 'auto', 'never'].includes(pref)) return;
     if (pref === 'auto' && (isSensitiveHost(hostname, 'https:') || (hostname === currentHostname && siteIsSensitive))) return;
+    let aliasBlocked = false;
     try {
         // 与其他弹窗及后台迁移串行；每次在锁内重新读取，保留并发改动。
         await navigator.locks.request('yx-site-preferences', async () => {
             const { prefs, whitelist, excluded } = await readSiteSettings();
             const next = { ...prefs, [hostname]: pref };
             if (pref === null) delete next[hostname];
+            aliasBlocked = pref !== 'never' && sitePreferenceForHost(next, hostname) === 'never';
+            if (aliasBlocked && !(fromList && pref === null)) return;
             const changes = { site_preferences: next };
             if (whitelist.includes(hostname)) changes.whitelist_domains = whitelist.filter(host => host !== hostname);
             if (excluded.includes(hostname)) changes.excluded_domains = excluded.filter(host => host !== hostname);
@@ -261,9 +304,10 @@ async function saveSitePreference(hostname, pref) {
                 chrome.storage.local.set(changes, () => chrome.runtime.lastError ? reject() : resolve());
             });
         });
-        sitePrefsNotice.textContent = pref === 'never' ? '已关闭该网站的自动翻译和自动划词' :
+        sitePrefsNotice.textContent = aliasBlocked ? '同一域名的另一种写法已设为「从不」，请在网站偏好列表中处理' :
+            pref === 'never' ? '已关闭该网站的自动翻译和自动划词' :
             pref === 'auto' ? '已开启该网站的自动翻译' : '已清除网站偏好，跟随全局设置';
-        sitePrefsNotice.classList.toggle('error', false);
+        sitePrefsNotice.classList.toggle('error', aliasBlocked);
     } catch {
         sitePrefsNotice.textContent = '网站偏好保存失败，请重试';
         sitePrefsNotice.classList.toggle('error', true);
@@ -274,7 +318,8 @@ async function saveSitePreference(hostname, pref) {
 chrome.storage.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || !SITE_PREFERENCE_KEYS.some(key => Object.hasOwn(changes, key))) return;
     const change = changes.site_preferences;
-    if (currentHostname && change?.newValue?.[currentHostname] === 'never' && change.oldValue?.[currentHostname] !== 'never') {
+    if (currentHostname && sitePreferenceForHost(change?.newValue, currentHostname) === 'never' &&
+        sitePreferenceForHost(change.oldValue, currentHostname) !== 'never') {
         const status = document.getElementById('status');
         statusGeneration++;
         status.textContent = '准备就绪';
@@ -323,13 +368,13 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
 });
 
 let savedMode = 'manual';
-translateModeSelect.disabled = true;
+translateModeSelect.disabled = bilingualToggle.disabled = true;
 chrome.storage.local.get(['translate_mode', 'auto_translate_enabled', 'bilingual_mode'], result => {
-    if (chrome.runtime.lastError) return;
+    if (chrome.runtime.lastError || !result) return showSettingReadFailure();
     translateModeSelect.value = ['auto_all', 'whitelist', 'manual'].includes(result.translate_mode)
-        ? result.translate_mode : (!result.translate_mode && result.auto_translate_enabled === true ? 'auto_all' : 'manual');
+        ? result.translate_mode : (result.translate_mode === undefined && result.auto_translate_enabled === true ? 'auto_all' : 'manual');
     savedMode = translateModeSelect.value;
-    translateModeSelect.disabled = false;
+    translateModeSelect.disabled = bilingualToggle.disabled = false;
     updateWhitelistHint();
     bilingualToggle.checked = result.bilingual_mode === true;
 });
@@ -367,7 +412,12 @@ sitePrefClearBtn.addEventListener('click', () => saveSitePreference(currentHostn
 
 // content 监听设置变化，只重绘已有译文，不重新请求翻译。
 bilingualToggle.addEventListener('change', () => {
-    chrome.storage.local.set({ bilingual_mode: bilingualToggle.checked }, () => {
+    if (!chrome.runtime?.id || bilingualToggle.disabled) return;
+    const enabled = bilingualToggle.checked;
+    bilingualToggle.disabled = true;
+    chrome.storage.local.set({ bilingual_mode: enabled }, () => {
+        bilingualToggle.disabled = false;
+        if (chrome.runtime.lastError) bilingualToggle.checked = !enabled;
         const statusDiv = document.getElementById('status');
         statusDiv.textContent = chrome.runtime.lastError ? '设置保存失败，请重试' : '双语显示已切换，无需重新翻译';
         statusDiv.className = chrome.runtime.lastError ? 'status error' : 'status';
@@ -375,22 +425,40 @@ bilingualToggle.addEventListener('change', () => {
 });
 
 // 划词翻译开关（content script 监听 onChanged，即时生效）
-const selectionToggle = document.getElementById('selectionToggle');
-chrome.storage.local.get(['selection_translate_enabled'], (result) => {
-    if (chrome.runtime.lastError) return;
-    selectionToggle.checked = result.selection_translate_enabled !== false;
-});
-selectionToggle.addEventListener('change', () => {
-    if (!chrome.runtime?.id || selectionToggle.disabled) return;
-    const enabled = selectionToggle.checked;
-    selectionToggle.disabled = true;
-    chrome.storage.local.set({ selection_translate_enabled: enabled }, () => {
-        selectionToggle.disabled = false;
-        if (!chrome.runtime.lastError) return;
-        selectionToggle.checked = !enabled;
-        const status = document.getElementById('status');
-        status.textContent = '划词设置保存失败，请重试';
-        status.className = 'status error';
+const selectionModeSelect = document.getElementById('selectionModeSelect');
+const selectionModeHint = document.getElementById('selectionModeHint');
+const selectionHints = {
+    auto: '选中文字后，自动发送翻译请求。',
+    click: '选中文字后，点击「译」才发送翻译请求。',
+    off: '关闭划词后，仍可右键翻译选中的文字。',
+};
+let savedSelectionMode = '';
+function showSelectionMode(error) {
+    selectionModeSelect.value = savedSelectionMode;
+    selectionModeHint.textContent = error || selectionHints[savedSelectionMode];
+    selectionModeHint.className = error ? 'site-prefs-note error' : 'mode-hint';
+}
+
+selectionModeSelect.disabled = true;
+selectionModeSelect.value = '';
+if (chrome.runtime?.id) {
+    chrome.storage.local.get(['selection_translate_mode', 'selection_translate_enabled'], result => {
+        if (chrome.runtime.lastError || !result) return showSelectionMode('划词设置读取失败，请重新打开弹窗');
+        savedSelectionMode = resolveSelectionMode(result);
+        showSelectionMode();
+        selectionModeSelect.disabled = false;
+    });
+}
+selectionModeSelect.addEventListener('change', () => {
+    if (!chrome.runtime?.id || selectionModeSelect.disabled) return;
+    const mode = selectionModeSelect.value;
+    if (!Object.hasOwn(selectionHints, mode)) return showSelectionMode();
+    selectionModeSelect.disabled = true;
+    chrome.storage.local.set({ selection_translate_mode: mode, selection_translate_enabled: mode === 'auto' }, () => {
+        selectionModeSelect.disabled = false;
+        if (chrome.runtime.lastError) return showSelectionMode('划词设置保存失败，请重试');
+        savedSelectionMode = mode;
+        showSelectionMode();
     });
 });
 
@@ -456,18 +524,30 @@ if (clearCacheBtn) {
 }
 
 // 导出缓存
-document.getElementById('exportCacheBtn').addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'CACHE_GET_ALL' }, (response) => {
-        if (chrome.runtime.lastError || !response?.success) return;
-        const cache = response.results || {};
+const exportCacheBtn = document.getElementById('exportCacheBtn');
+exportCacheBtn.addEventListener('click', async () => {
+    if (exportCacheBtn.disabled || importCacheBtn.disabled) return;
+    exportCacheBtn.disabled = clearCacheBtn.disabled = importCacheBtn.disabled = true;
+    let url;
+    try {
+        const response = chrome.runtime?.id && await chrome.runtime.sendMessage({ type: 'CACHE_GET_ALL' });
+        const cache = response?.results;
+        if (!response?.success || !cache || typeof cache !== 'object' || Array.isArray(cache)) {
+            return showCacheImportStatus('缓存导出失败，请重试', true);
+        }
         const blob = new Blob([JSON.stringify(cache, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
+        url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
         a.download = 'yx-translate-cache.json';
         a.click();
-        URL.revokeObjectURL(url);
-    });
+        showCacheImportStatus('');
+    } catch {
+        showCacheImportStatus('缓存导出失败，请重试', true);
+    } finally {
+        exportCacheBtn.disabled = clearCacheBtn.disabled = importCacheBtn.disabled = false;
+        if (url) URL.revokeObjectURL(url);
+    }
 });
 
 // 导入缓存
@@ -526,17 +606,33 @@ let glossaryMutationPending = false;
 glossaryToggle.addEventListener('click', () => {
     glossaryPanel.classList.toggle('show');
     glossaryArrow.classList.toggle('open');
-    if (glossaryPanel.classList.contains('show')) {
+    const expanded = glossaryPanel.classList.contains('show');
+    glossaryToggle.setAttribute('aria-expanded', String(expanded));
+    if (expanded) {
         loadGlossary();
     }
 });
 
 function loadGlossary() {
+    const failure = '术语读取失败，请检查同步数据后重试';
+    if (!chrome.runtime?.id) {
+        glossaryStatus.textContent = failure;
+        return;
+    }
     chrome.storage.sync.get(['user_glossary'], (result) => {
-        if (chrome.runtime.lastError) return;
-        const list = result.user_glossary || [];
+        const { user_glossary: list = [] } = result || {};
+        if (chrome.runtime.lastError || !result || !Array.isArray(list) || list.some(item =>
+            !['keyword', 'badWord', 'goodWord'].every(field => validGlossaryField(item?.[field])))) {
+            glossaryStatus.textContent = failure;
+            return;
+        }
+        if (glossaryStatus.textContent === failure) glossaryStatus.textContent = '';
         renderGlossaryList(list);
     });
+}
+
+function validGlossaryField(value) {
+    return typeof value === 'string' && value.trim() && value.length <= 200 && !value.includes('\u0001');
 }
 
 function renderGlossaryList(list) {
@@ -595,7 +691,7 @@ glossaryAddBtn.addEventListener('click', () => {
     const keyword = document.getElementById('glossaryKeyword').value.trim();
     const badWord = document.getElementById('glossaryBad').value.trim();
     const goodWord = document.getElementById('glossaryGood').value.trim();
-    if (![keyword, badWord, goodWord].every(value => value && value.length <= 200)) {
+    if (![keyword, badWord, goodWord].every(validGlossaryField)) {
         glossaryStatus.textContent = '三项均须填写，且每项最多 200 字';
         return;
     }
@@ -665,8 +761,9 @@ function connectionProblem(response) {
 
 // 测试只用已保存配置，不将输入框中的密钥发送给后台。
 function testEngineConnection(combined) {
-  if (engineTestBtn.disabled || checkRoutesBtn.disabled) return;
+  if (engineSelect.disabled || engineTestBtn.disabled || checkRoutesBtn.disabled) return;
   const engine = engineSelect.value;
+    if (!engine) return showEngineTestStatus('请先选择翻译引擎', true);
   if (!chrome.runtime?.id) {
     showEngineTestStatus('扩展连接已失效，请重新打开弹窗', true);
     return;
@@ -724,6 +821,7 @@ checkRoutesBtn.addEventListener('click', () => testEngineConnection(true));
 
 for (const input of [apiKeyInput, baiduAppIdInput]) {
   input.addEventListener('input', () => {
+    apiKeySaveBtn.textContent = '保存';
     invalidateEngineTest();
     showEngineTestStatus('修改后请先保存再测试');
   });
@@ -753,6 +851,14 @@ const ENGINE_KEY_MAP = {
   glm: 'glm'
 };
 
+function readEngineKeys(result) {
+  if (!result) return null;
+  const { api_keys: keys = {} } = result;
+  if (!keys || typeof keys !== 'object' || Array.isArray(keys) ||
+      Object.values(keys).some(value => typeof value !== 'string')) return null;
+  return keys;
+}
+
 // 更新 API Key 面板显示状态
 function updateApiKeyPanel(engine) {
   const generation = ++panelGeneration;
@@ -762,6 +868,8 @@ function updateApiKeyPanel(engine) {
   baiduAppIdInput.value = '';
   apiKeyInput.disabled = true;
   baiduAppIdInput.disabled = true;
+  apiKeySaveBtn.disabled = true;
+  apiKeySaveBtn.textContent = '保存';
   if (engine === 'google_free') {
     apiKeyPanel.style.display = 'none';
     return;
@@ -773,15 +881,15 @@ function updateApiKeyPanel(engine) {
   apiKeyHint.textContent = ENGINE_HINTS[engine] || '';
   apiKeyHint.classList.toggle('error', false);
   // 从 storage 加载已保存的 key
+  if (!chrome.runtime?.id) return showEngineTestStatus('扩展连接已失效，请重新打开弹窗', true);
   chrome.storage.local.get(['api_keys'], (result) => {
+    const keys = chrome.runtime.lastError ? null : readEngineKeys(result);
     if (generation !== panelGeneration || engine !== engineSelect.value) return;
-    apiKeyInput.disabled = false;
-    baiduAppIdInput.disabled = false;
-    if (chrome.runtime.lastError) {
+    if (!keys) {
       showEngineTestStatus('配置读取失败，请重新打开弹窗', true);
       return;
     }
-    const keys = result.api_keys || {};
+    apiKeyInput.disabled = baiduAppIdInput.disabled = apiKeySaveBtn.disabled = false;
     savedEngineKeys = keys;
     const keyName = ENGINE_KEY_MAP[engine];
     apiKeyInput.value = keys[keyName] || '';
@@ -802,24 +910,13 @@ function updateApiKeyPanel(engine) {
 }
 
 // 初始化：读取已保存的引擎选择
-chrome.storage.local.get(['translate_engine'], (result) => {
-  if (chrome.runtime.lastError) return;
-  const engine = result.translate_engine || 'google_free';
-  engineSelect.value = engine;
-  updateApiKeyPanel(engine);
-});
-
 // 切换引擎
-engineSelect.addEventListener('change', () => {
-  const engine = engineSelect.value;
-  saveTranslationSetting('translate_engine', engine);
-  updateApiKeyPanel(engine);
-});
+bindTranslationSetting(engineSelect, 'translate_engine', 'google_free', updateApiKeyPanel);
 
 // 保存 API Key
-apiKeySaveBtn.addEventListener('click', () => {
+apiKeySaveBtn.addEventListener('click', async () => {
   const engine = engineSelect.value;
-  if (engine === 'google_free' || savingEngineKey || !chrome.runtime?.id) return;
+  if (engineSelect.disabled || !Object.hasOwn(ENGINE_KEY_MAP, engine) || !chrome.runtime?.id) return;
   if (!savedEngineKeys) {
     showEngineTestStatus('配置尚未读取，请稍后重试', true);
     return;
@@ -828,43 +925,34 @@ apiKeySaveBtn.addEventListener('click', () => {
   const keyName = ENGINE_KEY_MAP[engine];
   const keyValue = apiKeyInput.value.trim();
   const appIdValue = baiduAppIdInput.value.trim();
-  const generation = panelGeneration;
-  savingEngineKey = true;
+  savingEngineKey = engineSelect.disabled = apiKeySaveBtn.disabled = true;
+  apiKeySaveBtn.textContent = '保存';
   invalidateEngineTest();
-  apiKeySaveBtn.disabled = true;
-
-  chrome.storage.local.get(['api_keys'], (result) => {
-    if (chrome.runtime.lastError) {
-      savingEngineKey = false;
-      apiKeySaveBtn.disabled = false;
-      invalidateEngineTest();
-      showEngineTestStatus('配置读取失败，未保存，请重试', true);
-      return;
-    }
-    const keys = { ...(result.api_keys || {}) };
-    keys[keyName] = keyValue;
-    // 百度翻译同时保存 APP ID
-    if (engine === 'baidu') {
-      keys.baidu_appid = appIdValue;
-    }
-    chrome.storage.local.set({ api_keys: keys }, () => {
-      savingEngineKey = false;
-      apiKeySaveBtn.disabled = false;
-      invalidateEngineTest();
-      if (generation !== panelGeneration || engine !== engineSelect.value) return;
-      if (chrome.runtime.lastError) {
-        apiKeySaveBtn.textContent = '失败';
-        setTimeout(() => { apiKeySaveBtn.textContent = '保存'; }, 2000);
-        return;
-      }
-      apiKeySaveBtn.textContent = '已保存';
-      setTimeout(() => { apiKeySaveBtn.textContent = '保存'; }, 2000);
-      // 保存后刷新面板，清除"未配置"红字提示
-      savedEngineKeys = keys;
-      apiKeyHint.textContent = keyValue && (engine !== 'baidu' || appIdValue) ? ENGINE_HINTS[engine] : '⚠ 未配置 API Key，翻译将临时使用免费 Google 翻译';
-      apiKeyHint.classList.toggle('error', !keyValue || (engine === 'baidu' && !appIdValue));
+  const generation = testGeneration;
+  let failure = '配置读取失败，未保存，请重试';
+  try {
+    savedEngineKeys = await navigator.locks.request('yx-engine-keys', async () => {
+      const keys = readEngineKeys(await chrome.storage.local.get(['api_keys']));
+      if (!keys) throw new Error(failure);
+      keys[keyName] = keyValue;
+      // 百度翻译同时保存 APP ID
+      if (engine === 'baidu') keys.baidu_appid = appIdValue;
+      failure = '配置保存失败，请重试';
+      await chrome.storage.local.set({ api_keys: keys });
+      return keys;
     });
-  });
+    // 保存后刷新面板，清除"未配置"红字提示
+    apiKeyHint.textContent = keyValue && (engine !== 'baidu' || appIdValue) ? ENGINE_HINTS[engine] : '⚠ 未配置 API Key，翻译将临时使用免费 Google 翻译';
+    apiKeyHint.classList.toggle('error', !keyValue || (engine === 'baidu' && !appIdValue));
+    if (generation === testGeneration) apiKeySaveBtn.textContent = '已保存';
+  } catch {
+    apiKeySaveBtn.textContent = '失败';
+    showEngineTestStatus(failure, true);
+  } finally {
+    savingEngineKey = engineSelect.disabled = apiKeySaveBtn.disabled = false;
+    setEngineTestBusy(false);
+    setTimeout(() => { apiKeySaveBtn.textContent = '保存'; }, 2000);
+  }
 });
 
 // ========== 翻译完成消息监听 ==========

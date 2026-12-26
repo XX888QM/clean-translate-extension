@@ -46,7 +46,7 @@ function makeClock() {
     return { now: () => now, schedule, cancel: id => timers.delete(id), advance, finish };
 }
 
-function createWorker(respond) {
+function createWorker(respond, engine = 'google_free') {
     const clock = makeClock();
     const calls = [];
     const noop = () => {};
@@ -76,14 +76,16 @@ function createWorker(respond) {
         setInterval: () => 1, clearInterval: noop,
         chrome: {
             runtime: { id: 'test', onMessage: { addListener: fn => { onMessage = fn; } }, onInstalled: event },
-            storage: { local: { get: async () => ({ target_lang: 'fr' }) }, onChanged: event },
+            storage: { local: { get: async () => ({
+                target_lang: 'fr', translate_engine: engine, api_keys: { [engine]: 'fixture' }
+            }) }, onChanged: event },
             alarms: { create: noop, onAlarm: event }, commands: { onCommand: event }, contextMenus: { onClicked: event },
         },
         async fetch(input, { signal }) {
             const url = new URL(input);
             const call = { host: url.hostname, text: url.searchParams.get('q'), at: clock.now() };
             calls.push(call);
-            const { status = 200, data, retryAfter = null, ms } = respond(call);
+            const { status = 200, data, retryAfter = null, ms } = respond(call, url.pathname);
             peak = Math.max(peak, ++active);
             const read = async () => {
                 try { await latency(signal, ms); } finally { active--; }
@@ -98,7 +100,7 @@ function createWorker(respond) {
     const translateBulk = vm.runInContext('translateBulk', context);
     const { buildNumberedPrompt, parseLLMReply } = context.module.exports;
     return {
-        clock, calls, peak: () => peak, buildNumberedPrompt, parseLLMReply,
+        clock, calls, peak: () => peak, buildNumberedPrompt, parseLLMReply, engines: context.module.exports.ENGINE_REGISTRY,
         batch: (texts, id = 1) => new Promise(resolve => {
             onMessage({ type: 'TRANSLATE_TEXT_BATCH', texts }, { id: 'test', tab: { id } }, resolve);
         }),
@@ -243,6 +245,86 @@ module.exports = async function runProviderRegressions(it) {
         await worker.clock.finish(cancelled);
         await worker.clock.advance(30000);
         assert.deepEqual(worker.calls.map(call => call.host), [GOOGLE]);
+    });
+
+    await it('Google 单条允许多个译文片段和没有原文的空占位', async () => {
+        const worker = createWorker(() => ({ data: [[['Bonjour ', 'Hello '], [null], ['', null], ['monde', 'world']]] }));
+        const result = await worker.clock.finish(worker.batch(['Hello world']));
+        assert.equal(result.results['Hello world'], 'Bonjour monde');
+        assert.equal(result.cacheableResults['Hello world'], 'Bonjour monde');
+        assert.equal(result.sources['Hello world'], 'google_free');
+    });
+
+    await it('Google 单条空白和异常片段不能被拼接成可缓存译文', async () => {
+        for (const segments of [[['  \t']], [[{ error: 'invalid' }]], [['Bonjour '], [null, 'world']],
+            [['Bonjour', 'Hello ']], [['monde', 'world']]]) {
+            const worker = createWorker(({ host }) => host === GOOGLE ? { data: [segments] } : { status: 503 });
+            const result = await worker.clock.finish(worker.batch(['Hello world']));
+            assert.equal(result.success, false);
+            assert.deepEqual({ ...result.results }, {});
+            assert.deepEqual({ ...result.cacheableResults }, {});
+        }
+    });
+
+    await it('Google 响应缺失中间句时不缓存首尾两句的拼接结果', async () => {
+        const text = 'First sentence. Middle sentence. Last sentence.';
+        const worker = createWorker(({ host }) => host === GOOGLE
+            ? { data: [[['Première.', 'First sentence. '], ['Dernière.', 'Last sentence.']]] }
+            : { status: 503 });
+        const result = await worker.clock.finish(worker.batch([text]));
+        assert.equal(result.success, false);
+        assert.deepEqual({ ...result.cacheableResults }, {});
+    });
+
+    await it('Google 合并响应行数匹配时也不能把对象当成第二条译文', async () => {
+        const worker = createWorker(({ text }) => text === 'First\nSecond'
+            ? { data: [[['Premier\n'], [{ error: 'invalid' }]]] } : { status: 503 });
+        const result = await worker.clock.finish(worker.batch(['First', 'Second']));
+        assert.equal(result.results.Second, undefined);
+        assert.equal(result.cacheableResults.Second, undefined);
+        assert.equal(result.sources.Second, undefined);
+    });
+
+    await it('多行文本只收到第一行时不报告成功或缓存残缺结果', async () => {
+        const paragraph = 'First line\nSecond line';
+        for (const [engine, data] of [
+            ['google_free', [[['Première ligne\n', 'First line\n'], [null, 'Second line']]]],
+            ['google_free', [[['Première ligne', 'First line']]]],
+            ['google_cloud', { data: { translations: [{ translatedText: 'Première ligne' }] } }],
+            ['deepl', { translations: [{ text: 'Première ligne' }] }]
+        ]) {
+            const worker = createWorker(({ host, text }) => {
+                if (host === MYMEMORY || (host === GOOGLE && text !== paragraph)) return { status: 503 };
+                if (host === GOOGLE && engine !== 'google_free') return { status: 503 };
+                return { data };
+            }, engine);
+            const result = await worker.clock.finish(worker.batch([paragraph]));
+            assert.equal(result.success, false, engine);
+            assert.deepEqual({ ...result.results }, {});
+            assert.deepEqual({ ...result.cacheableResults }, {});
+        }
+    });
+
+    await it('编号齐全也不能把服务明确标记截断的回复当成完整译文', async () => {
+        const text = 'Here is the complete sentence.';
+        for (const [engine, info] of Object.entries(createWorker().engines)) {
+            if (!info.isLLM) continue;
+            let truncated = true;
+            const worker = createWorker(({ host }, endpoint) => {
+                if (host === GOOGLE || host === MYMEMORY) return { status: 503 };
+                const content = truncated ? '[1] Voici la' : '[1] Voici la phrase complète.';
+                return endpoint.endsWith('/messages')
+                    ? { data: { stop_reason: truncated ? 'max_tokens' : 'end_turn', content: [{ type: 'text', text: content }] } }
+                    : { data: { choices: [{ finish_reason: truncated ? 'length' : 'stop', message: { content } }] } };
+            }, engine);
+            const result = await worker.clock.finish(worker.batch([text]));
+            assert.equal(result.success, false, engine);
+            assert.deepEqual({ ...result.results }, {});
+            assert.deepEqual({ ...result.cacheableResults }, {});
+            truncated = false;
+            const complete = await worker.clock.finish(worker.batch([text]));
+            assert.equal(complete.cacheableResults[text], 'Voici la phrase complète.', engine);
+        }
     });
 
     await it('单行两源均失败时保留同组已成功的多行译文', async () => {

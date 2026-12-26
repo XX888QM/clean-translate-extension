@@ -70,7 +70,8 @@ function setup(store, current = { hostname: 'current.test', sensitive: false }) 
                 pause(() => callback(data));
                 return;
             }
-            if (keys.includes('site_preferences') && store.failRead) {
+            if ((keys.includes('site_preferences') && store.failRead) ||
+                (keys.includes('selection_translate_mode') && store.failSelectionRead)) {
                 runtime.lastError = { message: '存储错误详情' };
                 callback(undefined);
                 delete runtime.lastError;
@@ -112,6 +113,58 @@ function setup(store, current = { hostname: 'current.test', sensitive: false }) 
 }
 
 module.exports = async function runSiteRegressions(it) {
+    await it('划词模式保留旧开关，未设置默认自动，异常值安全关闭且不回写', () => {
+        for (const [initial, expected] of [
+            [{}, 'auto'], [{ selection_translate_enabled: true }, 'auto'], [{ selection_translate_enabled: false }, 'off'],
+            [{ selection_translate_mode: 'click', selection_translate_enabled: false }, 'click'],
+            [{ selection_translate_mode: 'invalid', selection_translate_enabled: true }, 'off'],
+            [{ selection_translate_enabled: 'false' }, 'off'],
+        ]) {
+            const store = createStore(initial);
+            const view = setup(store);
+            assert.equal(view.element('selectionModeSelect').value, expected);
+            assert.equal(store.writes.length, 0);
+        }
+    });
+
+    await it('读取划词模式失败时禁用设置，不误报开关状态', () => {
+        const store = createStore();
+        store.failSelectionRead = true;
+        const view = setup(store);
+        assert.equal(view.element('selectionModeSelect').disabled, true);
+        assert.equal(view.element('selectionModeSelect').value, '');
+        assert.match(view.element('selectionModeHint').textContent, /读取失败/);
+        assert.equal(store.writes.length, 0);
+    });
+
+    await it('划词三档同步保存旧开关，失败回退后可重试，不影响翻译结果', () => {
+        const store = createStore();
+        const view = setup(store);
+        const select = view.element('selectionModeSelect');
+        const hint = view.element('selectionModeHint');
+        const change = value => {
+            select.value = value;
+            select.listeners.change();
+            assert.equal(select.disabled, false);
+        };
+        view.element('status').textContent = '翻译完成';
+        change('click');
+        assert.match(hint.textContent, /「译」.*才发送/);
+        store.failWrite = true;
+        change('auto');
+        assert.equal(select.value, 'click');
+        assert.match(hint.textContent, /保存失败/);
+        assert.equal(store.writes.length, 1);
+        store.failWrite = false;
+        change('off');
+        assert.match(hint.textContent, /右键/);
+        change('auto');
+        assert.equal(view.element('status').textContent, '翻译完成');
+        assert.deepEqual(store.writes, ['click', 'off', 'auto'].map(mode => ({
+            selection_translate_mode: mode, selection_translate_enabled: mode === 'auto',
+        })));
+    });
+
     await it('空列表提示和当前网站状态分别初始化', async () => {
         const store = createStore();
         const view = setup(store);
@@ -166,6 +219,31 @@ module.exports = async function runSiteRegressions(it) {
         assert.equal(view.element('sitePreferenceStatus').textContent, '跟随全局');
         assert.equal(view.document.activeElement, view.element('sitePrefsSummary'));
         assert.equal(view.rows().length, 0);
+    });
+
+    await it('域名末尾点不绕过从不偏好，冲突时须在列表明确处理对应域名', async () => {
+        for (const [hostname, alias] of [['current.test.', 'current.test'], ['current.test', 'current.test.']]) {
+            const store = createStore({ site_preferences: { [hostname]: 'auto', 'other.test': 'never' } });
+            const view = setup(store, { hostname, sensitive: false });
+            await tick();
+            view.element('status').textContent = '翻译中';
+            store.update({ site_preferences: { ...store.data.site_preferences, [alias]: 'never' } });
+            await tick();
+            assert.equal(view.element('status').textContent, '准备就绪');
+            assert.equal(view.element('sitePreferenceStatus').textContent, '从不自动翻译');
+            assert.equal(view.row(hostname).children[0].children[1].textContent, '自动 · 已停用');
+            for (const id of ['sitePrefAutoBtn', 'sitePrefClearBtn']) {
+                await view.click(id);
+                assert.match(view.element('sitePrefsNotice').textContent, /列表/);
+                assert.equal(store.writes.length, 0);
+            }
+            await view.action(hostname, 'clear').listeners.click();
+            assert.deepEqual(store.data.site_preferences, { [alias]: 'never', 'other.test': 'never' });
+            assert.match(view.element('sitePrefsNotice').textContent, /从不/);
+            await view.action(alias, 'clear').listeners.click();
+            await view.click('sitePrefAutoBtn');
+            assert.deepEqual(store.data.site_preferences, { [hostname]: 'auto', 'other.test': 'never' });
+        }
     });
 
     await it('设为从不后忽略旧状态与启动回包，仍可重新手动翻译', async () => {

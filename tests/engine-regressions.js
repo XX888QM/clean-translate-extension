@@ -13,14 +13,16 @@ module.exports = async function runEngineRegressions(it) {
     let writeFails = false;
     let readFails = false;
     let beforeWrite = async () => {};
+    let onTabRemoved;
     const timers = [];
     const context = vm.createContext({
         console: { log: noop, warn: noop, error: noop },
         setTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); timers.push({ callback, delay, timer }); return timer; },
         clearTimeout, setInterval: () => 0, clearInterval: noop, URLSearchParams, AbortController, DOMException, TextEncoder,
         chrome: {
+            tabs: { onRemoved: { addListener: fn => { onTabRemoved = fn; } } },
             runtime: { id: 'test', onMessage: { addListener: listener => listeners.push(listener) }, onInstalled: event },
-            storage: { local: { get: async () => settings }, sync: {
+            storage: { local: { get: async () => settings, set: async data => Object.assign(settings, data) }, sync: {
                 get: async () => { if (readFails) throw new Error('private-read-error'); return { user_glossary: glossary }; },
                 set: async data => { if (writeFails) throw new Error('private-storage-error'); await beforeWrite(data); glossary = data.user_glossary; }
             }, onChanged: event },
@@ -39,6 +41,80 @@ module.exports = async function runEngineRegressions(it) {
     });
     const respond = data => ({ ok: true, status: 200, json: async () => data });
     try {
+        await it('受限页面快捷翻译不会卡在加载中，徽章只保留最新定时器', async () => {
+            const seen = [];
+            context.chrome.action = {
+                setBadgeText: async ({ text }) => seen.push(text),
+                setBadgeBackgroundColor: async () => {}
+            };
+            context.chrome.tabs.sendMessage = async () => { throw new Error('no receiver'); };
+            await run('sendTabCommand(5, { type: "START_TRANSLATE" })');
+            assert.deepEqual(seen, ['...', '!']);
+            assert.equal(run('badgeTimers.size'), 1);
+            timers.at(-1).callback();
+            assert.equal(seen.at(-1), '');
+            assert.equal(run('badgeTimers.size'), 0);
+            context.chrome.tabs.sendMessage = async () => ({ status: 'started' });
+            await run('sendTabCommand(5, { type: "START_TRANSLATE" })');
+            await run('sendTabCommand(5, { type: "RESTORE_ORIGINAL" })');
+            assert.equal(run('badgeTimers.size'), 0);
+            assert.equal(seen.at(-1), '');
+        });
+        await it('配置读写只接受扩展页并按服务更新，读写失败不泄露异常', async () => {
+            const local = context.chrome.storage.local;
+            const saved = { ...settings };
+            const { get, set } = local;
+            const read = { type: 'GET_ENGINE_CONFIG' };
+            const save = keys => ({ type: 'SAVE_ENGINE_CONFIG', apiKeys: keys });
+            context.navigator = { locks: { request: (name, fn) => {
+                assert.equal(name, 'yx-engine-keys');
+                return fn();
+            } } };
+            try {
+                for (const sender of [content, { id: 'other' }, { id: 'test', tab: {} }]) {
+                    for (const request of [read, save({ deepl: 'fixture' })]) {
+                        assert.equal((await message(request, sender)).error, 'forbidden');
+                    }
+                }
+                for (const keys of [[], null, { deepl: 1 }, { invalid: 'x' }]) {
+                    assert.equal((await message(save(keys), extension)).success, false);
+                }
+                assert.equal((await message({ type: 'SAVE_ENGINE_CONFIG', engine: 'invalid' }, extension)).success, false);
+                assert.equal((await message(save({ deepl: 'fixture' }), extension)).success, true);
+                const current = await message(read, extension);
+                assert.deepEqual(plain(current.apiKeys), { ...saved.api_keys, deepl: 'fixture' });
+                const fail = async () => { throw new Error('private error'); };
+                local.set = fail;
+                assert.deepEqual(plain(await message(save({ deepl: 'edit' }), extension)),
+                    { success: false, error: '配置保存失败' });
+                local.get = fail;
+                assert.deepEqual(plain(await message(read, extension)), { success: false, error: '配置读取失败' });
+                assert.equal((await message(save({ deepl: 'edit' }), extension)).success, false);
+                assert.equal(settings.api_keys.deepl, 'fixture');
+            } finally {
+                Object.assign(local, { get, set });
+                Object.assign(settings, saved);
+            }
+        });
+        await it('关闭标签页只中止该页的在途翻译并释放对应请求预算', async () => {
+            const signals = [];
+            context.fetch = (_, { signal }) => new Promise((resolve, reject) => {
+                signals.push(signal);
+                signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+            });
+            const pending = [11, 12].map(id => message({
+                type: 'TRANSLATE_TEXT_BATCH', engine: 'google_free', texts: ['Test'], jobId: 1
+            }, { id: 'test', tab: { id }, documentId: 'doc' }));
+            await new Promise(resolve => setImmediate(resolve));
+            onTabRemoved(11);
+            assert.equal(signals[0].aborted, true);
+            assert.equal(signals[1].aborted, false);
+            assert.equal(run('translationRequestBudgets.has(11)'), false);
+            assert.equal(run('translationRequestBudgets.has(12)'), true);
+            onTabRemoved(12);
+            for (const result of await Promise.all(pending)) assert.equal(result.success, false);
+            assert.equal(run('pageRequests.size'), 0);
+        });
         await it('精译配置只给 content 返回配置状态，不泄漏 Key', async () => {
             const response = await message({ type: 'GET_REFINEMENT_ENGINES' });
             assert.equal(response.success, true);
@@ -340,6 +416,56 @@ module.exports = async function runEngineRegressions(it) {
                 run('providerCooldowns.clear()');
             }
         });
+        await it('坏术语不阻断正常翻译，异常数据和含分隔符输入不得写回', async () => {
+            const item = { keyword: 'Widget', badWord: '部件', goodWord: '控件' };
+            for (const damaged of [{}, [null], [{ ...item, keyword: 2 }]]) {
+                glossary = damaged;
+                run('compiledGlossary = null');
+                assert.equal(await run('refineTranslation("prompt", "提示")'), '提示词');
+                assert.equal((await message({ type: 'ADD_GLOSSARY_ITEM', ...item }, extension)).success, false);
+                assert.equal(glossary, damaged);
+            }
+            glossary = [];
+            assert.equal((await message({ type: 'SAVE_GLOSSARY_CORRECTION', ...item, goodWord: '错\u0001词' })).success, false);
+            assert.equal(glossary.length, 0);
+        });
+        await it('本次术语校对不再把刚生成的正确词当成下一个错词反复扩写', async () => {
+            glossary = [
+                { keyword: 'Widget', badWord: '甲', goodWord: '乙乙' },
+                { keyword: 'Widget', badWord: '乙', goodWord: '丙丙' }
+            ];
+            run('compiledGlossary = null');
+            assert.equal(await run('refineTranslation("Widget", "甲与乙")'), '乙乙与丙丙');
+            glossary = [];
+            run('compiledGlossary = null');
+        });
+        await it('更新术语时迟到的同步读取不污染新结果，读取失败后可恢复', async () => {
+            const sync = context.chrome.storage.sync;
+            const original = sync.get;
+            let resume;
+            try {
+                glossary = [];
+                run('compiledGlossary = null');
+                sync.get = () => new Promise(resolve => { resume = resolve; });
+                const pending = run('buildCompiledGlossary()');
+                sync.get = original;
+                const item = { keyword: 'Widget', badWord: '部件', goodWord: '控件' };
+                assert.equal((await message({ type: 'ADD_GLOSSARY_ITEM', ...item }, extension)).success, true);
+                resume({ user_glossary: [] });
+                await pending;
+                assert.equal(await run('refineTranslation("Widget", "部件")'), '控件');
+                run('compiledGlossary = null');
+                readFails = true;
+                assert.equal(await run('refineTranslation("Widget", "部件")'), '部件');
+                readFails = false;
+                assert.equal(await run('refineTranslation("Widget", "部件")'), '控件');
+            } finally {
+                readFails = false;
+                glossary = [];
+                sync.get = original;
+                run('compiledGlossary = null');
+            }
+        });
         await it('缓存导入只写可命中的键和非空译文，按事务结果计数', async () => {
             const key = (text, version = 2, lang = 'zh-CN', engine = 'google_free') =>
                 JSON.stringify([version, lang, engine, text]);
@@ -366,13 +492,18 @@ module.exports = async function runEngineRegressions(it) {
                 [key('x', 2, 'ja', 'other')]: '未知引擎', [key(' ')]: '空原文', [key('x'.repeat(1501))]: '过长',
                 [key('spaces').replace(',', ', ')]: '非规范键',
                 [key(' padded')]: '开头空格', [key('a\nb ', 3)]: '结尾空格',
+                [key('left\nright', 3)]: '只有一行',
             };
             const skipped = Object.keys(invalid).length;
+            const generation = settings.cache_generation || 0;
             for (const entries of [null, [], 'text', {}]) assert.equal((await save(entries)).success, false);
             assert.deepEqual(plain(await save(invalid)), { success: false, written: 0, skipped });
+            assert.equal(settings.cache_generation || 0, generation);
             assert.deepEqual([...records], [[key('saved'), '已有译文']]);
             const valid = { [key('Hello')]: '你好', [key('a\nb', 3)]: '甲\n乙' };
             assert.deepEqual(plain(await save({ ...valid, ...invalid })), { success: true, written: 2, skipped });
+            assert.equal(settings.cache_generation, generation + 1);
+            assert.equal((await message({ type: 'CACHE_PUT_BATCH', generation, entries: { [key('Hello')]: '旧内容' } })).success, false);
             assert.deepEqual([...records], [[key('saved'), '已有译文'], ...Object.entries(valid)]);
             abort = true;
             assert.equal((await save({ [key('saved')]: '未提交' })).success, false);

@@ -214,6 +214,7 @@ await describe('安全边界 [真源码 background.js / content.js]', async () =
         for (const resolve of [bg.resolveTranslateMode, ct.resolveTranslateMode]) {
             assert.equal(resolve(undefined, undefined), 'manual');
             assert.equal(resolve('evil', undefined), 'manual');
+            for (const invalid of ['evil', null, '', false]) assert.equal(resolve(invalid, true), 'manual');
             assert.equal(resolve(undefined, false), 'manual');
             assert.equal(resolve(undefined, true), 'auto_all');
             assert.equal(resolve('auto_all', false), 'auto_all');
@@ -422,6 +423,26 @@ await describe('shouldAutoTranslate [真源码 content.js]', async () => {
 
 await describe('isSensitiveHost [共用站点隐私规则]', async () => {
     const f = require('../site-policy.js').isSensitiveHost;
+    await it('本地域名的绝对写法和映射内网地址仍阻止自动翻译', () => {
+        for (const address of ['localhost.', 'printer.local.', 'office.internal.', 'nas.lan.', 'nas.home.arpa',
+            'home.arpa', 'home.arpa.', 'intranet', '[::]', '[::ffff:127.0.0.1]', '[::ffff:192.168.2.3]', '[::ffff:10.0.0.1]']) {
+            const url = new URL('http://' + address);
+            assert.equal(f(url.hostname, url.protocol), true, address);
+        }
+        assert.equal(f('[::ffff:808:808]', 'https:'), false);
+        assert.equal(f('public.example.', 'https:'), false);
+    });
+    await it('带点域名只共享禁止自动翻译的偏好，不扩大自动授权', () => {
+        const resolve = require('../site-policy.js').sitePreferenceForHost;
+        const prefs = { 'a.test': 'auto', 'a.test.': 'never', 'b.test': 'auto', 'c.test': 'never' };
+        for (const settings of [prefs, new Map(Object.entries(prefs))]) {
+            assert.equal(resolve(settings, 'a.test'), 'never');
+            assert.equal(resolve(settings, 'b.test.'), undefined);
+            assert.equal(resolve(settings, 'b.test'), 'auto');
+            assert.equal(resolve(settings, 'c.test.'), 'never');
+            assert.equal(resolve(settings, 'sub.c.test'), undefined);
+        }
+    });
     await it('file:// 协议视为敏感', () => assert.equal(f('', 'file:'), true));
     await it('localhost / 本机 / 环回视为敏感', () => {
         assert.equal(f('localhost', 'http:'), true);

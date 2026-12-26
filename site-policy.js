@@ -3,7 +3,15 @@
 function isSensitiveHost(hostname, protocol) {
     if (protocol === 'file:') return true;
     if (!hostname) return false;
-    const host = hostname.toLowerCase();
+    const host = hostname.toLowerCase().replace(/\.$/, '');
+    if (!host.includes('.') && !host.includes(':')) return true;
+    if (host === '[::]' || host === 'home.arpa' || host.endsWith('.home.arpa')) return true;
+    const mapped = host.match(/^\[::ffff:([a-f\d]{1,4}):([a-f\d]{1,4})\]$/);
+    if (mapped) {
+        const high = parseInt(mapped[1], 16);
+        const low = parseInt(mapped[2], 16);
+        return isSensitiveHost([high >> 8, high & 255, low >> 8, low & 255].join('.'), protocol);
+    }
     // 本机 / 环回
     if (host === 'localhost' || host.endsWith('.localhost')) return true;
     if (host === '0.0.0.0') return true;
@@ -27,4 +35,21 @@ function isSensitiveHost(hostname, protocol) {
     return SENSITIVE_KEYWORDS.some(kw => host.includes(kw));
 }
 
-if (typeof module !== "undefined" && module.exports) module.exports = { isSensitiveHost };
+function alternateSiteHost(hostname) {
+    return hostname.endsWith('.') ? hostname.slice(0, -1) : hostname + '.';
+}
+
+function sitePreferenceForHost(preferences, hostname) {
+    if (!preferences || !hostname) return;
+    const read = key => preferences instanceof Map ? preferences.get(key) :
+        Object.hasOwn(preferences, key) ? preferences[key] : undefined;
+    return read(alternateSiteHost(hostname)) === 'never' ? 'never' : read(hostname);
+}
+
+function resolveSelectionMode({ selection_translate_mode: mode, selection_translate_enabled: enabled }) {
+    if (mode === 'click') return 'click';
+    if (mode !== undefined && mode !== 'auto') return 'off';
+    return enabled === undefined || enabled === true ? 'auto' : 'off';
+}
+
+if (typeof module !== "undefined" && module.exports) module.exports = { isSensitiveHost, sitePreferenceForHost, alternateSiteHost, resolveSelectionMode };

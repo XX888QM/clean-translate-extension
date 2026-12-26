@@ -87,7 +87,7 @@ async function cacheGetAll() {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, 'readonly');
         const store = tx.objectStore(IDB_STORE);
-        const results = {};
+        const results = Object.create(null);
         const cursorReq = store.openCursor();
         cursorReq.onsuccess = (e) => {
             const cursor = e.target.result;
@@ -95,11 +95,10 @@ async function cacheGetAll() {
                 const v = unwrapCacheValue(cursor.value);
                 if (v !== null) results[cursor.key] = v;
                 cursor.continue();
-            } else {
-                resolve(results);
             }
         };
-        cursorReq.onerror = () => reject(cursorReq.error);
+        tx.oncomplete = () => resolve(results);
+        tx.onabort = () => reject(tx.error || new Error('缓存读取已中断'));
     });
 }
 
@@ -126,8 +125,8 @@ async function cacheGetBatch(request) {
             const read = store.get(key);
             read.onsuccess = () => {
                 const raw = read.result;
-                const value = unwrapCacheValue(raw);
-                if (value?.trim() && !(raw.t < cutoff)) results[text] = value;
+                const value = completeTranslation(text, unwrapCacheValue(raw));
+                if (value && !(raw.t < cutoff)) results[text] = value;
             };
         }
         tx.oncomplete = () => resolve(results);
@@ -135,13 +134,14 @@ async function cacheGetBatch(request) {
     });
 }
 
-function validCacheImportKey(key) {
+function validCacheImport(key, raw) {
     try {
         const [, targetLang, engine, text] = JSON.parse(key);
         return ALLOWED_TARGET_LANGS.has(targetLang) && ALLOWED_ENGINES.has(engine) &&
             typeof text === 'string' && text.length > 0 && text.length <= MAX_TRANSLATION_TEXT_CHARS &&
             text === text.trim() &&
-            key === translationCacheKey(text, targetLang, engine);
+            key === translationCacheKey(text, targetLang, engine) &&
+            !!completeTranslation(text, unwrapCacheValue(raw));
     } catch {
         return false;
     }
@@ -151,22 +151,27 @@ async function cachePutBatch(entries, importing = false) {
     if (importing && (!entries || typeof entries !== 'object' || Array.isArray(entries))) {
         throw new Error('无效的缓存文件格式');
     }
-    const total = entries ? Object.keys(entries).length : 0;
-    if (!total) return { written: 0, skipped: 0 };
+    const pairs = Object.entries(entries || {});
+    const valid = importing ? pairs.filter(([key, raw]) => validCacheImport(key, raw)) : pairs;
+    if (!valid.length) return { written: 0, skipped: pairs.length };
     const db = await openCacheDB();
+    if (importing) {
+        const generation = await currentCacheGeneration();
+        await chrome.storage.local.set({ cache_generation: generation + 1 });
+    }
     const now = Date.now();
     return new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, 'readwrite');
         const store = tx.objectStore(IDB_STORE);
         let written = 0;
-        for (const [key, raw] of Object.entries(entries)) {
+        for (const [key, raw] of valid) {
             const value = unwrapCacheValue(raw);
-            if (value === null || (importing && (!value.trim() || !validCacheImportKey(key)))) continue;
+            if (value === null) continue;
             // 写时同时记录 lastAccess
             store.put({ v: value, t: now }, key);
             written++;
         }
-        tx.oncomplete = () => resolve({ written, skipped: total - written });
+        tx.oncomplete = () => resolve({ written, skipped: pairs.length - written });
         tx.onabort = () => reject(tx.error || new Error('缓存操作已中断'));
     });
 }
@@ -210,8 +215,8 @@ async function cacheCount() {
         const tx = db.transaction(IDB_STORE, 'readonly');
         const store = tx.objectStore(IDB_STORE);
         const req = store.count();
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        tx.oncomplete = () => resolve(req.result);
+        tx.onabort = () => reject(tx.error || new Error('缓存统计已中断'));
     });
 }
 
@@ -229,7 +234,7 @@ async function cleanupCache() {
     try {
         db = await openCacheDB();
     } catch (e) {
-        console.warn('YX翻译: 缓存清理打开 DB 失败', e);
+        console.warn('YX翻译: 缓存清理打开 DB 失败');
         return;
     }
     const now = Date.now();
@@ -238,7 +243,7 @@ async function cleanupCache() {
     const survivors = []; // { key, t, bytes }
     let totalBytes = 0;
     let removedByTTL = 0;
-    await new Promise((resolve) => {
+    await new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, 'readwrite');
         const store = tx.objectStore(IDB_STORE);
         const cursorReq = store.openCursor();
@@ -264,15 +269,14 @@ async function cleanupCache() {
             }
             cursor.continue();
         };
-        cursorReq.onerror = () => resolve();
         tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.onabort = () => reject(tx.error || new Error('缓存清理已中断'));
     });
     // 阶段 2：超容量则按 t 升序删除最旧条目
     let removedByCap = 0;
     if (totalBytes > CACHE_MAX_BYTES) {
         survivors.sort((a, b) => a.t - b.t); // 最旧排前面
-        await new Promise((resolve) => {
+        await new Promise((resolve, reject) => {
             const tx = db.transaction(IDB_STORE, 'readwrite');
             const store = tx.objectStore(IDB_STORE);
             for (const item of survivors) {
@@ -282,7 +286,7 @@ async function cleanupCache() {
                 removedByCap++;
             }
             tx.oncomplete = () => resolve();
-            tx.onerror = () => resolve();
+            tx.onabort = () => reject(tx.error || new Error('缓存清理已中断'));
         });
     }
     if (removedByTTL || removedByCap) {
@@ -312,7 +316,7 @@ function scheduleCleanupAfterPut() {
 // 统一处理两个 alarm；一次性 alarm 触发后会自动从队列移除
 chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === CACHE_CLEANUP_ALARM || alarm.name === CACHE_CLEANUP_AFTER_PUT_ALARM) {
-        cleanupCache().catch(e => console.warn('YX翻译: 缓存清理失败', e));
+        queueCacheOperation(cleanupCache).catch(() => console.warn('YX翻译: 缓存清理失败'));
     }
 });
 
@@ -341,7 +345,7 @@ function stopKeepAlive() {
 
 function resolveTranslateMode(mode, legacyEnabled) {
   if (mode === 'auto_all' || mode === 'whitelist' || mode === 'manual') return mode;
-  return legacyEnabled === true ? 'auto_all' : 'manual';
+  return mode === undefined && legacyEnabled === true ? 'auto_all' : 'manual';
 }
 
 function validateTranslationTexts(texts, maxItems = MAX_TRANSLATION_BATCH_ITEMS,
@@ -389,6 +393,18 @@ function resetTranslationRequestBudgets() {
 
 // 同一标签页的同一文档只能取消自己的请求。旧浏览器用每次载入独立产生的编号补足文档边界。
 const pageRequests = new Map();
+const badgeTimers = new Map();
+
+if (chrome.runtime?.id) chrome.tabs?.onRemoved?.addListener(tabId => {
+  translationRequestBudgets.delete(tabId);
+  clearTimeout(badgeTimers.get(tabId));
+  badgeTimers.delete(tabId);
+  for (const [key, entry] of pageRequests) {
+    if (entry.tabId !== tabId) continue;
+    entry.controller.abort();
+    pageRequests.delete(key);
+  }
+});
 
 function requestKey(sender, request) {
   if (!chrome.runtime?.id || sender?.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) ||
@@ -402,19 +418,24 @@ function trackPageRequest(sender, request, controller) {
   const key = requestKey(sender, request);
   if (key) {
     // 消息端口若中途断开，同一文档重试该编号时先终止未结束的旧请求。
-    pageRequests.get(key)?.abort();
-    pageRequests.set(key, controller);
+    pageRequests.get(key)?.controller.abort();
+    pageRequests.set(key, { controller, tabId: sender.tab.id });
   }
   return () => {
-    if (pageRequests.get(key) === controller) pageRequests.delete(key);
+    if (pageRequests.get(key)?.controller === controller) pageRequests.delete(key);
   };
 }
 
 // 消息监听（统一处理所有消息类型）
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (!chrome.runtime?.id || sender?.id !== chrome.runtime.id || !request ||
+      (sender.tab && !Number.isInteger(sender.tab.id))) {
+    sendResponse({ success: false, error: 'forbidden' });
+    return false;
+  }
   if (request.type === 'CANCEL_TRANSLATION') {
     const key = requestKey(sender, request);
-    if (key) pageRequests.get(key)?.abort();
+    if (key) pageRequests.get(key)?.controller.abort();
     sendResponse(key ? { success: true } : { success: false, error: 'forbidden' });
     return false;
   }
@@ -468,7 +489,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === 'CACHE_GET_ALL') {
     cacheOperation.then(cacheGetAll)
       .then(results => sendResponse({ success: true, results }))
-      .catch(e => sendResponse({ success: false, error: e.message }));
+      .catch(() => sendResponse({ success: false, error: '缓存读取失败' }));
     return true;
   }
 
@@ -487,7 +508,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (saved.written) scheduleCleanupAfterPut();
         sendResponse(sender.tab ? { success: true } : { success: saved.written > 0, ...saved });
       })
-      .catch(e => sendResponse({ success: false, error: e.message }));
+      .catch(() => sendResponse({ success: false, error: '缓存写入失败' }));
     return true;
   }
 
@@ -500,22 +521,26 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       await cacheClearAll();
     })
       .then(() => sendResponse({ success: true }))
-      .catch(e => sendResponse({ success: false, error: e.message }));
+      .catch(() => sendResponse({ success: false, error: '缓存清除失败' }));
     return true;
   }
 
   if (request.type === 'CACHE_COUNT') {
     cacheOperation.then(cacheCount)
       .then(count => sendResponse({ success: true, count }))
-      .catch(e => sendResponse({ success: false, error: e.message }));
+      .catch(() => sendResponse({ success: false, error: '缓存统计失败' }));
     return true;
   }
 
   // 批量触摸 lastAccess（命中缓存后异步调用，让活跃数据不被 TTL 清掉）
   if (request.type === 'CACHE_TOUCH') {
-    cacheTouchBatch(request.keys || [])
+    if (sender?.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) || !Array.isArray(request.keys)) {
+      sendResponse({ success: false, error: 'forbidden' });
+      return false;
+    }
+    queueCacheOperation(() => cacheTouchBatch(request.keys))
       .then(() => sendResponse({ success: true }))
-      .catch(e => sendResponse({ success: false, error: e.message }));
+      .catch(() => sendResponse({ success: false, error: '缓存更新失败' }));
     return true;
   }
 
@@ -583,12 +608,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       sendResponse({ success: false, error: 'forbidden' });
       return false;
     }
-    chrome.storage.local.get(['translate_engine', 'api_keys'], (result) => {
-      sendResponse({
-        engine: result.translate_engine || 'google_free',
-        apiKeys: result.api_keys || {}
-      });
-    });
+    chrome.storage.local.get(['translate_engine', 'api_keys'])
+      .then(result => sendResponse({
+        engine: normalizeEngine(result.translate_engine),
+        apiKeys: checkedEngineKeys(result.api_keys)
+      }))
+      .catch(() => sendResponse({ success: false, error: '配置读取失败' }));
     return true;
   }
 
@@ -598,41 +623,53 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       sendResponse({ success: false, error: 'forbidden' });
       return false;
     }
-    const data = {};
-    if (request.engine) data.translate_engine = request.engine;
-    if (request.apiKeys) data.api_keys = request.apiKeys;
-    chrome.storage.local.set(data, () => {
-      sendResponse({ success: true });
-    });
+    saveEngineConfig(request)
+      .then(() => sendResponse({ success: true }))
+      .catch(() => sendResponse({ success: false, error: '配置保存失败' }));
     return true;
   }
 
   // 翻译完成，更新图标状态
   if (request.type === 'TRANSLATION_DONE' && sender.tab) {
     const failed = request.failed > 0;
-    chrome.action.setBadgeText({ text: failed ? '!' : '✓', tabId: sender.tab.id });
-    chrome.action.setBadgeBackgroundColor({ color: failed ? '#d93025' : '#188038', tabId: sender.tab.id });
-
-    // 3秒后清除 badge
-    setTimeout(() => {
-      chrome.action.setBadgeText({ text: '', tabId: sender.tab.id });
-    }, 3000);
+    showTabBadge(sender.tab.id, failed ? '!' : '✓', failed ? '#d93025' : '#188038');
   }
 });
 
+function showTabBadge(tabId, text, color) {
+  if (!chrome.runtime?.id) return;
+  clearTimeout(badgeTimers.get(tabId));
+  badgeTimers.delete(tabId);
+  chrome.action.setBadgeText({ text, tabId }).catch(() => {});
+  if (text) {
+    chrome.action.setBadgeBackgroundColor({ color, tabId }).catch(() => {});
+    // 3秒后清除 badge
+    badgeTimers.set(tabId, setTimeout(() => showTabBadge(tabId, ''), 3000));
+  }
+}
+
+async function sendTabCommand(tabId, message) {
+  if (!chrome.runtime?.id || !Number.isInteger(tabId) || tabId < 0) return;
+  try {
+    // 更新图标状态
+    if (message.type === 'START_TRANSLATE') showTabBadge(tabId, '...', '#1a73e8');
+    if (message.type === 'RESTORE_ORIGINAL') showTabBadge(tabId, '');
+    await chrome.tabs.sendMessage(tabId, message);
+  } catch {
+    showTabBadge(tabId, '!', '#d93025');
+  }
+}
+
 // 快捷键监听
 chrome.commands.onCommand.addListener(async (command) => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab || !tab.id) return;
+  if (!chrome.runtime?.id) return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  if (!tab) return;
 
   if (command === 'translate-page') {
-    chrome.tabs.sendMessage(tab.id, { type: 'START_TRANSLATE' });
-    // 更新图标状态
-    chrome.action.setBadgeText({ text: '...', tabId: tab.id });
-    chrome.action.setBadgeBackgroundColor({ color: '#1a73e8', tabId: tab.id });
+    await sendTabCommand(tab.id, { type: 'START_TRANSLATE' });
   } else if (command === 'restore-page') {
-    chrome.tabs.sendMessage(tab.id, { type: 'RESTORE_ORIGINAL' });
-    chrome.action.setBadgeText({ text: '', tabId: tab.id });
+    await sendTabCommand(tab.id, { type: 'RESTORE_ORIGINAL' });
   }
 });
 
@@ -654,15 +691,15 @@ chrome.runtime.onInstalled.addListener(async (details) => {
         }
       });
     } catch (e) {
-      console.warn('YX翻译: 缓存迁移失败', e);
+      console.warn('YX翻译: 缓存迁移失败');
     }
 
     // 迁移旧版设置到新版翻译模式
     try {
       const settings = await chrome.storage.local.get(['auto_translate_enabled', 'excluded_domains', 'translate_mode']);
-      if (!settings.translate_mode) {
-        chrome.storage.local.set({
-          translate_mode: resolveTranslateMode(undefined, settings.auto_translate_enabled)
+      if (settings.translate_mode === undefined) {
+        await chrome.storage.local.set({
+          translate_mode: resolveTranslateMode(settings.translate_mode, settings.auto_translate_enabled)
         });
       }
       // 与网站偏好管理共用同一把锁，锁内重读，避免把用户刚刚清除的旧规则再迁回来。
@@ -695,6 +732,12 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     contexts: ['selection']
   });
 
+  chrome.contextMenus.create({
+    id: 'translate-paragraph',
+    title: '翻译本段',
+    contexts: ['page', 'selection', 'link']
+  });
+
   // 创建右键菜单：翻译整个页面
   chrome.contextMenus.create({
     id: 'translate-page',
@@ -710,14 +753,15 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'translate-selection') {
     if (info.editable) return;
     // 翻译选中文本（触发划词翻译气泡）
-    chrome.tabs.sendMessage(tab.id, {
+    await sendTabCommand(tab.id, {
       type: 'TRANSLATE_SELECTION',
       text: info.selectionText
     });
+  } else if (info.menuItemId === 'translate-paragraph') {
+    if (info.editable || (info.frameId != null && info.frameId !== 0)) return;
+    await sendTabCommand(tab.id, { type: 'TRANSLATE_PARAGRAPH' });
   } else if (info.menuItemId === 'translate-page') {
-    chrome.tabs.sendMessage(tab.id, { type: 'START_TRANSLATE' });
-    chrome.action.setBadgeText({ text: '...', tabId: tab.id });
-    chrome.action.setBadgeBackgroundColor({ color: '#1a73e8', tabId: tab.id });
+    await sendTabCommand(tab.id, { type: 'START_TRANSLATE' });
   }
 });
 
@@ -804,6 +848,30 @@ const ENGINE_NAMES = Object.fromEntries(
 function normalizeEngine(raw) {
   if (typeof raw !== 'string') return 'google_free';
   return ALLOWED_ENGINES.has(raw) ? raw : 'google_free';
+}
+
+function checkedEngineKeys(keys = {}) {
+  if (!keys || typeof keys !== 'object' || Array.isArray(keys) ||
+      Object.values(keys).some(value => typeof value !== 'string')) throw new Error('配置数据异常');
+  return keys;
+}
+
+async function saveEngineConfig({ engine, apiKeys }) {
+  if (engine !== undefined && !ALLOWED_ENGINES.has(engine)) throw new Error('无效的翻译引擎');
+  const data = engine === undefined ? {} : { translate_engine: engine };
+  if (apiKeys === undefined) {
+    if (!engine) throw new Error('配置为空');
+    return chrome.storage.local.set(data);
+  }
+  const keys = Object.keys(checkedEngineKeys(apiKeys));
+  if (!keys.length || keys.some(key => !['baidu_appid', 'baidu_key'].includes(key) &&
+      (!ALLOWED_ENGINES.has(key) || key === 'google_free' || key === 'baidu'))) throw new Error('无效的配置项');
+  return navigator.locks.request('yx-engine-keys', async () => {
+    if (!chrome.runtime?.id) throw new Error('扩展连接已失效');
+    const stored = await chrome.storage.local.get(['api_keys']);
+    data.api_keys = { ...checkedEngineKeys(stored.api_keys), ...apiKeys };
+    await chrome.storage.local.set(data);
+  });
 }
 
 function sourceEngineName(engine) {
@@ -942,6 +1010,14 @@ async function requestTranslationJSON(url, options, retries = 0) {
 }
 
 let glossarySaveQueue = Promise.resolve();
+function validGlossaryField(value) {
+  return typeof value === 'string' && value.length <= 200 && value.trim() && !value.includes('\u0001');
+}
+
+function validGlossaryItem(item) {
+  return ['keyword', 'badWord', 'goodWord'].every(field => validGlossaryField(item?.[field]));
+}
+
 function updateGlossary(request) {
   const deleting = request.type === 'DELETE_GLOSSARY_ITEM';
   let item;
@@ -952,7 +1028,7 @@ function updateGlossary(request) {
   } else {
     item = {};
     for (const field of ['keyword', 'badWord', 'goodWord']) {
-      if (typeof request[field] !== 'string' || !request[field].trim() || request[field].length > 200) {
+      if (!validGlossaryField(request[field])) {
         throw new Error('术语各项须为1至200字');
       }
       item[field] = request[field].trim();
@@ -965,8 +1041,7 @@ function updateGlossary(request) {
       throw new Error('术语数据异常，请先检查已有术语');
     }
     const items = stored.user_glossary || [];
-    if (items.some(existing => !existing || ['keyword', 'badWord', 'goodWord']
-        .some(field => typeof existing[field] !== 'string' || !existing[field].trim()))) {
+    if (!items.every(validGlossaryItem)) {
       throw new Error('术语数据异常，请先检查已有术语');
     }
     if (deleting) {
@@ -1202,16 +1277,42 @@ async function translateByEngine(texts, targetLang, engine, apiKeys, signal, pro
 }
 
 // 解析 Google Free 合并翻译响应：拼接 data[0] 各段后按 \n 拆分。纯函数，便于测试。
-function parseBulkResponse(data, expectedCount) {
-  let fullTranslation = '';
-  if (data && Array.isArray(data[0])) {
-    fullTranslation = data[0]
-      .filter(s => s && s[0])
-      .map(s => s[0])
-      .join('');
+function googleResponseText(data, source) {
+  if (!Array.isArray(data?.[0])) return '';
+  for (const segment of data[0]) {
+    if (segment == null) continue;
+    if (!Array.isArray(segment)) return '';
+    const [value, original] = segment;
+    if (value != null && typeof value !== 'string') return '';
+    if (!value?.trim() && typeof original === 'string' && original.trim()) return '';
   }
-  const translated = fullTranslation.split('\n');
+  const segments = data[0].filter(segment => segment && segment[0]); // 过滤空值
+  if (source && segments.every(segment => typeof segment[1] === 'string')) {
+    const originals = segments.map(segment => segment[1].replace(/\s/g, ''));
+    const expected = source.replace(/\s/g, '');
+    const size = originals.reduce((sum, part) => sum + part.length, 0);
+    let offset = 0;
+    if (size && size < expected.length && originals.every(part => {
+      const start = expected.indexOf(part, offset);
+      offset = start + part.length;
+      return start >= 0;
+    })) return '';
+  }
+  return segments.map(segment => segment[0]).join('');
+}
+
+function parseBulkResponse(data, expectedCount, source) {
+  const translated = googleResponseText(data, source).split(/\r\n?|\n|\u2028|\u2029/);
   return { translated, matched: translated.length === expectedCount };
+}
+
+function completeTranslation(source, value) {
+  if (typeof value !== 'string' || !value.trim()) return;
+  if (!/[\r\n\u2028\u2029]/.test(source)) return value;
+  const [parts] = numberedParts([source]);
+  const lines = value.split(/\r\n?|\n|\u2028|\u2029/).map(line => line.trim()).filter(Boolean);
+  if (parts.filter(part => part.id).length !== lines.length) return;
+  return joinTranslatedLines(parts, part => lines[part.id - 1]);
 }
 
 // 多条文本合并为一次 API 请求（用 \n 分隔）
@@ -1246,7 +1347,7 @@ async function translateBulk(texts, targetLang, signal, sources = Object.create(
     const data = await requestTranslationJSON(url, { signal }, 2);
 
     // 解析响应并判断行数是否匹配
-    const { translated, matched } = parseBulkResponse(data, uniqueTexts.length);
+    const { translated, matched } = parseBulkResponse(data, uniqueTexts.length, joined);
 
     // 行数匹配：直接映射
     if (matched) {
@@ -1308,8 +1409,8 @@ async function translateBulkFallback(texts, targetLang, signal, sources, allowFa
 // 只收录供应商确实返回的非空译文；缺项留给上层标记失败。
 async function mapTranslationResults(texts, translations, targetLang) {
   const entries = await Promise.all(texts.map(async (source, i) => {
-    const translated = translations[i];
-    if (typeof translated !== 'string' || !translated.trim()) return null;
+    const translated = completeTranslation(source, translations[i]);
+    if (!translated) return null;
     return [source, targetLang.startsWith('zh') ? await refineTranslation(source, translated) : translated];
   }));
   return Object.fromEntries(entries.filter(Boolean));
@@ -1701,6 +1802,10 @@ async function translateWithLLM(texts, targetLang, engine, apiKey, signal) {
   });
 
   // 提取回复内容（Claude 和 OpenAI/DeepSeek 的响应格式不同）
+  const finish = data?.choices?.[0]?.finish_reason ?? data?.stop_reason;
+  if (['length', 'max_tokens', 'model_context_window_exceeded', 'content_filter', 'refusal'].includes(finish)) {
+    throw translationError('unavailable');
+  }
   let replyText = '';
   if (engine === 'claude') {
     replyText = data.content?.[0]?.text || '';
@@ -2618,8 +2723,8 @@ async function translateFallback(text, targetLang = 'zh-CN', signal) {
       extendCooldown('api.mymemory.translated.net', 30000);
       throw translationError('limited');
     }
-    const value = data?.responseData?.translatedText;
-    if (Number(data?.responseStatus) !== 200 || typeof value !== 'string' || !value.trim()) {
+    const value = completeTranslation(source, data?.responseData?.translatedText);
+    if (Number(data?.responseStatus) !== 200 || !value) {
       throw translationError('unavailable');
     }
     const prefix = part.length - part.trimStart().length;
@@ -2638,19 +2743,13 @@ async function translateSingle(text, targetLang, signal, allowFallback, reportIs
     const data = await requestTranslationJSON(url, { signal }, 2);
 
     // 增强的响应验证
-    if (data && Array.isArray(data[0])) {
-      let translatedText = data[0]
-        .filter(segment => segment && segment[0]) // 过滤空值
-        .map(segment => segment[0])
-        .join('');
-
-      if (translatedText) {
-        // 仅中文目标语言时执行术语校对
-        if (targetLang.startsWith('zh')) {
-          translatedText = await refineTranslation(text, translatedText);
-        }
-        return { original: text, translated: translatedText, sourceEngine: 'google_free' };
+    let translatedText = completeTranslation(text, googleResponseText(data, text));
+    if (translatedText) {
+      // 仅中文目标语言时执行术语校对
+      if (targetLang.startsWith('zh')) {
+        translatedText = await refineTranslation(text, translatedText);
       }
+      return { original: text, translated: translatedText, sourceEngine: 'google_free' };
     }
     throw new Error('Google 未返回有效译文');
   } catch (error) {
@@ -2673,26 +2772,37 @@ async function translateBackupSingle(text, targetLang, signal) {
 // 预编译术语替换表（只在首次调用时构建）
 let compiledGlossary = null;
 
-async function buildCompiledGlossary() {
+function buildCompiledGlossary() {
   if (compiledGlossary) return compiledGlossary;
+  const pending = loadGlossaryEntries().catch(() => {
+    if (compiledGlossary === pending) compiledGlossary = null;
+    console.warn('YX翻译: 读取用户术语失败，仅使用内置术语');
+    return [];
+  }).then(compileGlossary);
+  compiledGlossary = pending;
+  return pending;
+}
 
+// 先加载用户自定义术语（优先级更高）
+async function loadGlossaryEntries() {
+  if (!chrome.runtime?.id) throw new Error('扩展连接已失效');
+  const data = await chrome.storage.sync.get(['user_glossary']);
+  return Array.isArray(data.user_glossary) ? data.user_glossary : [];
+}
+
+function escapeGlossaryWord(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function compileGlossary(userGlossary) {
   // 构建：关键词 -> 替换规则映射
   const keywordMap = new Map();
   // 构建：错误译文 -> 正确译文 的直接映射（用于快速替换）
   const directReplacements = new Map();
 
-  // 先加载用户自定义术语（优先级更高）
-  let userGlossary = [];
-  try {
-    const data = await chrome.storage.sync.get(['user_glossary']);
-    userGlossary = data.user_glossary || [];
-  } catch (e) {
-    console.warn('YX翻译: 读取用户术语失败，仅使用内置术语', e?.message || e);
-  }
-
   // 将用户术语转为内置格式并合并（用户术语优先）
   for (const item of userGlossary) {
-    if (item.keyword && item.badWord && item.goodWord) {
+    if (validGlossaryItem(item)) {
       const key = item.keyword.toLowerCase();
       if (!keywordMap.has(key)) {
         keywordMap.set(key, []);
@@ -2729,18 +2839,16 @@ async function buildCompiledGlossary() {
   // 预编译"是否含任意关键词 / 待校正词"的合并正则，供 refineTranslation 快速短路。
   // 一次正则 test 等价于"逐词 includes 的『或』"，实测比逐词全表扫描（约 1500 次 includes）
   // 快约 16x；不含术语的文本可直接短路返回，命中术语的仍走原精确逐词逻辑。
-  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const keywordList = Array.from(keywordMap.keys()).filter(Boolean);
   const badWordList = Array.from(directReplacements.keys()).filter(Boolean);
   const keywordProbe = keywordList.length
-    ? new RegExp(keywordList.map(escapeRe).join('|'))
+    ? new RegExp(keywordList.map(escapeGlossaryWord).join('|'))
     : null;
   const badWordProbe = badWordList.length
-    ? new RegExp(badWordList.map(escapeRe).join('|'))
+    ? new RegExp(badWordList.map(escapeGlossaryWord).join('|'))
     : null;
 
-  compiledGlossary = { keywordMap, directReplacements, sortedBadWords, keywordProbe, badWordProbe };
-  return compiledGlossary;
+  return { keywordMap, directReplacements, sortedBadWords, keywordProbe, badWordProbe };
 }
 
 // 监听用户术语变更，重置编译缓存
@@ -2773,23 +2881,24 @@ async function refineTranslation(source, target) {
   if (matchedKeywords.size === 0) return target;
 
   // 只替换与匹配关键词相关的错误译文
-  let result = target;
+  const replacements = new Map();
   for (const badWord of sortedBadWords) {
-    if (!result.includes(badWord)) continue;
+    if (!target.includes(badWord)) continue;
 
     const replacementInfo = directReplacements.get(badWord);
     for (const { keyword, good } of replacementInfo) {
       if (matchedKeywords.has(keyword)) {
         // 仅扩展词保护已有正确词，缩短词须保留完整错误词供替换。
-        result = good !== badWord && good.includes(badWord)
-          ? result.split(good).map(part => part.split(badWord).join(good)).join(good)
-          : result.split(badWord).join(good);
+        if (good.includes(badWord) && !replacements.has(good)) replacements.set(good, good);
+        replacements.set(badWord, good);
         break; // 一个错误译文只替换一次
       }
     }
   }
 
-  return result;
+  if (!replacements.size) return target;
+  const terms = [...replacements.keys()].sort((a, b) => b.length - a.length);
+  return target.replace(new RegExp(terms.map(escapeGlossaryWord).join('|'), 'g'), match => replacements.get(match));
 }
 
 // ===== 测试导出（仅 Node 环境；浏览器 Service Worker 中 module 未定义，不影响运行）=====

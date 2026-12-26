@@ -15,6 +15,20 @@ module.exports = async function runReadingRegressions(it) {
         NodeFilter: { SHOW_TEXT: 4 }, Node: { ELEMENT_NODE: 1 } });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../content.js'), 'utf8'), ctx);
     const run = code => vm.runInContext(code, ctx);
+    await it('段落按点击位置截取，空行内不发请求，单个换行和超长邻段不影响当前段', () => {
+        const pick = run('paragraphAt');
+        for (const boundary of ['\n\n', '\r\n\r\n', '\r\r', '\n \t\n', '\u2028\u2028', '\n\n\n']) {
+            const source = 'First' + boundary + 'Second';
+            assert.equal(pick(source, 2), 'First');
+            assert.equal(pick(source, 6), '');
+            assert.equal(pick(source, 5 + boundary.length), 'Second');
+            assert.equal(pick(source, -1), '');
+        }
+        assert.equal(pick('Hello\r\nWorld', 1), 'Hello\r\nWorld');
+        assert.equal(pick('First\u2029Second', 9), 'Second');
+        assert.equal(pick('First\n\n' + 'a'.repeat(20001), 2), 'First');
+        assert.equal(pick('First\n\n' + 'a'.repeat(20001), 12), null);
+    });
     await it('精译收集原节点和原文，按1500切片并拒绝超过20000字的段落', () => {
         ctx.parent = { tagName: 'P', className: '', isContentEditable: false, closest: () => null };
         ctx.node = { nodeValue: '旧译文', parentNode: ctx.parent, isConnected: true };
@@ -100,6 +114,32 @@ module.exports = async function runReadingRegressions(it) {
         assert.equal(ctx.nodes[1].nodeValue, '第二条精译');
         assert.equal(run('originalTextMap.get(node)'), 'First source');
         assert.equal(run('refinementSession'), null);
+    });
+    await it('段内新增文字的动态翻译晚到时，不覆盖已确认的整段精译', async () => {
+        resetParagraph();
+        ctx.window.location = { hostname: 'page.example', protocol: 'https:' };
+        ctx.Node.TEXT_NODE = 3;
+        Object.assign(ctx.nodes[1], { nodeType: 3, nodeValue: 'Second source' });
+        run('applyTextToNode(node,"第一条旧译文")');
+        let finish;
+        ctx.sendMessageWithRetry = async request => {
+            if (request.type === 'GET_REFINEMENT_ENGINES') return engines;
+            if (request.type === 'TRANSLATE_TEXT_BATCH') return new Promise(resolve => { finish = resolve; });
+            if (request.type === 'REFINE_TEXT') return { success: true, targetLang: 'zh-CN', engine: engines.selectedEngine,
+                results: { 'First source': '第一条精译', 'Second source': '第二条精译' } };
+            return { success: true, results: {} };
+        };
+        const pending = run('performTranslation([nodes[1]], true)');
+        await new Promise(resolve => setImmediate(resolve));
+        await run('showRefinementPopup(node,20,20)');
+        await button('生成精译预览').click(trusted);
+        button('确认替换本段').click(trusted);
+        assert.equal(ctx.nodes[1].nodeValue, '第二条精译');
+        finish({ success: true, targetLang: 'zh-CN', engine: 'google_free', results: { 'Second source': '晚到译文' } });
+        await pending;
+        assert.equal(ctx.nodes[1].nodeValue, '第二条精译');
+        run('restoreOriginal(true)');
+        assert.equal(ctx.nodes[1].nodeValue, 'Second source');
     });
     await it('合成精译点击不发请求，取消后的晚到响应不得出现预览或改文', async () => {
         resetParagraph();

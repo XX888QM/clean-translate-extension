@@ -238,6 +238,9 @@
 
     .glossary-toggle {
       display: flex;
+      background: transparent;
+      padding: 0;
+      font-weight: inherit;
       justify-content: space-between;
       align-items: center;
       font-size: 13px;
@@ -282,7 +285,7 @@
     }
 
     .glossary-input-label {
-      font-size: 11px;
+      font-size: 12px;
       color: #5f6368;
       white-space: nowrap;
       width: 50px;
@@ -310,7 +313,8 @@
     .glossary-list {
       max-height: 120px;
       overflow-y: auto;
-      font-size: 11px;
+      font-size: 12px;
+      overflow-wrap: anywhere;
       color: #5f6368;
     }
 
@@ -323,6 +327,9 @@
     }
 
     .glossary-item .del-btn {
+      flex-shrink: 0;
+      min-width: 24px;
+      min-height: 24px;
       cursor: pointer;
       color: #b3261e;
       font-size: 12px;
@@ -403,6 +410,9 @@
       cursor: pointer;
     }
 
+    .lang-select:focus-visible,
+    .switch input:focus-visible + .slider,
+    .glossary-toggle:focus-visible,
     .site-prefs-details summary:focus-visible,
     .site-pref-btn:focus-visible {
       outline: 2px solid #1a73e8;
@@ -760,6 +770,9 @@
         color: #e8eaed;
       }
 
+      .lang-select:focus-visible,
+      .switch input:focus-visible + .slider,
+      .glossary-toggle:focus-visible,
       .site-prefs-details summary:focus-visible,
       .site-pref-btn:focus-visible {
         outline-color: #8ab4f8;
@@ -790,7 +803,7 @@
     <button id="restoreBtn" class="secondary-btn">还原原文</button>
   </div>
 
-  <div class="status" id="status">准备就绪</div>
+  <div class="status" id="status" role="status" aria-live="polite">准备就绪</div>
   <div class="mode-hint">翻译后悬停译文，可精译本段</div>
   <div class="cache-btn-group">
     <button id="retryBtn" class="cache-action-btn" hidden>重试未完成内容</button>
@@ -895,13 +908,15 @@
         <span class="slider"></span>
       </label>
     </div>
-    <div class="switch-container" style="margin-top: 12px;">
-      <span>划词翻译</span>
-      <label class="switch">
-        <input type="checkbox" id="selectionToggle" aria-label="划词翻译">
-        <span class="slider"></span>
-      </label>
+    <div class="lang-row" style="margin-top: 12px;">
+      <label for="selectionModeSelect">划词翻译</label>
+      <select id="selectionModeSelect" class="lang-select" aria-describedby="selectionModeHint" disabled>
+        <option value="auto">选中即翻译</option>
+        <option value="click">点击「译」翻译</option>
+        <option value="off">关闭</option>
+      </select>
     </div>
+    <div class="mode-hint" id="selectionModeHint" role="status"></div>
   </div>
 
   <!-- 翻译统计 -->
@@ -929,23 +944,23 @@
 
   <!-- 用户术语管理 -->
   <div class="glossary-section">
-    <div class="glossary-toggle" id="glossaryToggle">
+    <button class="glossary-toggle" id="glossaryToggle" type="button" aria-expanded="false" aria-controls="glossaryPanel">
       <span>自定义术语表</span>
-      <span class="arrow" id="glossaryArrow">&#9654;</span>
-    </div>
+      <span class="arrow" id="glossaryArrow" aria-hidden="true">&#9654;</span>
+    </button>
     <div class="glossary-panel" id="glossaryPanel">
       <div class="glossary-hint">当原文含「触发词」且译文出现「错误译文」时，自动替换为「正确译文」<br>例: agent / 代理 → 智能体<br>仅对中文译文生效，包含 AI 引擎。术语会同步至 Google 账号；修改后请点「重新翻译」绕过旧缓存。</div>
       <div class="glossary-input-group">
         <div class="glossary-input-row">
-          <span class="glossary-input-label">触发词</span>
+          <label class="glossary-input-label" for="glossaryKeyword">触发词</label>
           <input type="text" id="glossaryKeyword" placeholder="如 agent">
         </div>
         <div class="glossary-input-row">
-          <span class="glossary-input-label">错误译文</span>
+          <label class="glossary-input-label" for="glossaryBad">错误译文</label>
           <input type="text" id="glossaryBad" placeholder="如 代理">
         </div>
         <div class="glossary-input-row">
-          <span class="glossary-input-label">正确译文</span>
+          <label class="glossary-input-label" for="glossaryGood">正确译文</label>
           <input type="text" id="glossaryGood" placeholder="如 智能体">
         </div>
         <button class="glossary-add-btn" id="glossaryAddBtn">添加</button>

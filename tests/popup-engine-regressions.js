@@ -6,6 +6,10 @@ const vm = require('node:vm');
 
 module.exports = async function runPopupEngineRegressions(it) {
     function setup(engine = 'openai') {
+        return setupWithSettings(engine, {});
+    }
+
+    function setupWithSettings(engine, initial) {
         const elements = new Map();
         const element = id => {
             if (!elements.has(id)) elements.set(id, {
@@ -17,6 +21,7 @@ module.exports = async function runPopupEngineRegressions(it) {
             return elements.get(id);
         };
         const settings = { translate_engine: engine, api_keys: { openai: 'saved-key', deepl: 'deepl-key', baidu_key: 'baidu-key', baidu_appid: 'saved-app' } };
+        Object.assign(settings, initial);
         const requests = [];
         const runtime = {
             id: 'test', onMessage: { addListener() {} },
@@ -26,19 +31,36 @@ module.exports = async function runPopupEngineRegressions(it) {
             },
         };
         const local = {
-            get(keys, callback) { callback(settings); },
+            get(keys, callback) { return callback ? callback(settings) : Promise.resolve(structuredClone(settings)); },
             set(values, callback) { Object.assign(settings, values); callback?.(); },
         };
         const context = vm.createContext({
             document: { getElementById: element, createElement: () => element(Symbol()) },
             chrome: { runtime, storage: { local, sync: local }, tabs: { query(options, callback) { callback([]); } } },
+            navigator: { locks: { request: (name, operation) => operation() } },
             console, URL, setTimeout() {},
         });
+        vm.runInContext(fs.readFileSync(path.join(__dirname, '../site-policy.js'), 'utf8'), context);
         vm.runInContext(fs.readFileSync(path.join(__dirname, '../popup.js'), 'utf8'), context);
         const click = id => element(id).listeners.click();
         const change = value => { element('engineSelect').value = value; element('engineSelect').listeners.change(); };
         return { element, settings, requests, runtime, local, context, click, change };
     }
+
+    await it('配置不可用时禁止按界面默认值启动翻译，仍可还原', () => {
+        const p = setup('google_free');
+        const sent = [];
+        p.context.chrome.tabs = {
+            query: (_, done) => done([{ id: 55 }]),
+            sendMessage: (_, request, done) => { sent.push(request.type); done(); }
+        };
+        p.element('engineSelect').disabled = true;
+        p.element('status').textContent = '设置读取失败，请重新打开弹窗';
+        for (const button of ['translateBtn', 'retryBtn', 'retranslateBtn']) p.click(button);
+        assert.match(p.element('status').textContent, /设置读取失败/);
+        p.click('restoreBtn');
+        assert.deepEqual(sent, ['RESTORE_ORIGINAL']);
+    });
 
     await it('导入按后台写入和跳过数提示，不覆盖翻译状态，失败后可重选', async () => {
         const p = setup();
@@ -126,19 +148,134 @@ module.exports = async function runPopupEngineRegressions(it) {
         p.requests[1].callback({ success: true, engine: 'deepl' });
         assert.match(p.element('engineTestStatus').textContent, /先保存/);
     });
-    await it('保存密钥后旧测试不得显示，存储失败保留输入', () => {
+    await it('保存密钥后旧测试不得显示，存储失败保留输入', async () => {
         const p = setup();
         p.click('engineTestBtn');
-        p.click('apiKeySaveBtn');
+        await p.click('apiKeySaveBtn');
         p.requests[0].callback({ success: true, engine: 'openai' });
         assert.equal(p.element('engineTestStatus').textContent, '');
         p.element('apiKeyInput').value = 'changed-key';
-        p.local.set = (value, callback) => { p.runtime.lastError = { message: 'secret' }; callback(); delete p.runtime.lastError; };
-        p.click('apiKeySaveBtn');
+        p.local.set = async () => { throw new Error('private'); };
+        await p.click('apiKeySaveBtn');
         assert.equal(p.element('apiKeyInput').value, 'changed-key');
         assert.equal(p.element('apiKeySaveBtn').textContent, '失败');
         p.click('engineTestBtn');
         assert.match(p.element('engineTestStatus').textContent, /先保存/);
+    });
+    await it('引擎、语言和双语写入失败恢复已保存值，不丢弃当前引擎输入', () => {
+        const p = setupWithSettings('deepl', { target_lang: 'ja', bilingual_mode: true });
+        p.local.set = (values, callback) => {
+            p.runtime.lastError = { message: 'private' };
+            callback();
+            delete p.runtime.lastError;
+        };
+        p.element('apiKeyInput').value = 'draft';
+        p.change('baidu');
+        assert.equal(p.element('engineSelect').value, 'deepl');
+        assert.equal(p.element('apiKeyInput').value, 'draft');
+        for (const [id, field, value, saved] of [['targetLangSelect', 'value', 'en', 'ja'], ['bilingualToggle', 'checked', false, true]]) {
+            const control = p.element(id);
+            control[field] = value;
+            control.listeners.change();
+            assert.equal(control[field], saved);
+            assert.equal(control.disabled, false);
+            assert.match(p.element('status').textContent, /保存失败/);
+        }
+    });
+    await it('保存期间继续编辑不把新输入标成已保存，测试使用已保存值', async () => {
+        const p = setup('deepl');
+        const input = p.element('apiKeyInput');
+        input.value = 'first';
+        const pending = p.click('apiKeySaveBtn');
+        input.value = 'second';
+        input.listeners.input();
+        await pending;
+        assert.equal(p.settings.api_keys.deepl, 'first');
+        assert.equal(input.value, 'second');
+        assert.notEqual(p.element('apiKeySaveBtn').textContent, '已保存');
+        assert.match(p.element('engineTestStatus').textContent, /先保存/);
+        p.click('engineTestBtn');
+        assert.equal(p.requests.length, 0);
+        await p.click('apiKeySaveBtn');
+        assert.equal(p.settings.api_keys.deepl, 'second');
+        assert.equal(p.element('apiKeySaveBtn').textContent, '已保存');
+    });
+    await it('两个窗口同时保存不同引擎时，在共享锁内重读并保留双方配置', async () => {
+        const first = setup('deepl');
+        const second = setup('baidu');
+        let tail = Promise.resolve();
+        const locks = {
+            request(name, operation) {
+                assert.equal(name, 'yx-engine-keys');
+                tail = tail.then(operation);
+                return tail;
+            },
+        };
+        first.context.navigator.locks = second.context.navigator.locks = locks;
+        second.context.chrome.storage.local = first.local;
+        first.element('apiKeyInput').value = 'first';
+        second.element('apiKeyInput').value = 'second';
+        second.element('baiduAppIdInput').value = 'app';
+        await Promise.all([first.click('apiKeySaveBtn'), second.click('apiKeySaveBtn')]);
+        assert.equal(first.settings.api_keys.deepl, 'first');
+        assert.equal(first.settings.api_keys.baidu_key, 'second');
+        assert.equal(first.settings.api_keys.baidu_appid, 'app');
+    });
+    await it('密钥数据损坏或保存前读取失败，不覆盖配置且保留输入', async () => {
+        for (const api_keys of [null, [], 'invalid', { deepl: 1 }]) {
+            const p = setupWithSettings('deepl', { api_keys });
+            assert.match(p.element('engineTestStatus').textContent, /读取失败/);
+            assert.equal(p.element('apiKeyInput').disabled, true);
+        }
+        const p = setup('deepl');
+        p.element('apiKeyInput').value = 'draft';
+        let writes = 0;
+        p.local.set = () => { writes++; };
+        p.settings.api_keys = [];
+        await p.click('apiKeySaveBtn');
+        assert.match(p.element('engineTestStatus').textContent, /读取失败/);
+        p.local.get = async () => { throw new Error('private'); };
+        await p.click('apiKeySaveBtn');
+        assert.equal(writes, 0);
+        assert.equal(p.element('apiKeySaveBtn').disabled, false);
+        assert.equal(p.element('apiKeyInput').value, 'draft');
+        assert.doesNotMatch(p.element('engineTestStatus').textContent, /private/);
+    });
+    await it('术语损坏时提示错误，保留现有列表，正常读取后可恢复', () => {
+        const p = setup();
+        p.element('glossaryList').textContent = '已有术语';
+        for (const value of [null, {}, [null], [{ keyword: 'x', badWord: 'a', goodWord: 'b\u0001c' }]]) {
+            p.settings.user_glossary = value;
+            p.context.loadGlossary();
+            assert.match(p.element('glossaryStatus').textContent, /读取失败/);
+            assert.equal(p.element('glossaryList').textContent, '已有术语');
+        }
+        p.settings.user_glossary = [];
+        p.context.loadGlossary();
+        assert.equal(p.element('glossaryList').textContent, '暂无自定义术语');
+        assert.doesNotMatch(p.element('glossaryStatus').textContent, /读取失败/);
+    });
+    await it('导出遇到异常或无效响应时提示失败，不下载空文件，重试后释放链接', async () => {
+        const p = setup();
+        const downloads = [];
+        const revoked = [];
+        p.context.Blob = Blob;
+        p.context.URL = { createObjectURL: () => 'blob:test', revokeObjectURL: url => revoked.push(url) };
+        p.context.document.createElement = () => ({ click() { downloads.push(this.download); } });
+        for (const response of [new Error('private'), { success: false }, { success: true }, { success: true, results: [] }]) {
+            p.runtime.sendMessage = async () => {
+                if (response instanceof Error) throw response;
+                return response;
+            };
+            await p.click('exportCacheBtn');
+            assert.equal(p.element('cacheImportStatus').textContent, '缓存导出失败，请重试');
+            assert.equal(downloads.length, 0);
+        }
+        p.runtime.sendMessage = async () => ({ success: true, results: {} });
+        await p.click('exportCacheBtn');
+        assert.deepEqual(downloads, ['yx-translate-cache.json']);
+        assert.deepEqual(revoked, ['blob:test']);
+        assert.doesNotMatch(p.element('cacheImportStatus').textContent, /失败/);
     });
     await it('认证、限流及消息异常只显示净化错误，不误称额度不足', () => {
         const p = setup();
